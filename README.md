@@ -86,14 +86,16 @@ The test talks to a mock provider that runs as its own function (`api/mock.py`),
 
 We chose the rules while looking at the first 83 pairs. The 30 fresh ones were written after the rules were finished and run once, so they are the fairer test. The small model that settles unclear pairs does not always say the same, so a rewording more or less may be found.
 
-**Prompt eval** (12 made-up customer messages, in the app under Prompts and evals):
+**Prompt eval** (made-up customer messages, in the app under Prompts and evals):
 
-| Prompt | gemini-3.5-flash-lite | gemini-3.1-flash-lite |
-|---|---|---|
-| `ticket-triage` v1 | 10 of 12 | 8 of 12 |
-| `ticket-triage` v2 | 12 of 12 | 12 of 12 |
+| Prompt | Model | First 12 messages | 12 fresh messages | Per 1,000 calls |
+|---|---|---|---|---|
+| `ticket-triage` v1 | gemini-3.5-flash-lite | 10 | 11 | ₹5.29 |
+| `ticket-triage` v1 | gemini-3.1-flash-lite | 8 | 12 | ₹2.90 |
+| `ticket-triage` v2 | gemini-3.5-flash-lite | 12 | 12 | ₹7.83 |
+| `ticket-triage` v2 | gemini-3.1-flash-lite | 12 | 12 | ₹5.48 |
 
-Version 2 was written after seeing where version 1 went wrong, on the same 12 messages.
+Version 2 was written after seeing where version 1 went wrong on the first 12, so that column flatters it. The fresh messages were written later, with the answers committed before the first run. Version 2 still gets all of them, but version 1 misses only one and costs about half to two thirds as much. So version 2 is the safer choice for unclear messages, not a clear win, and 12 messages are too few to say more.
 
 **About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. The likes in the A/B table come from that script too: it plays a reader who prefers short lines. Free plans also mean about 15 calls a minute for a Gemini model, and 10 a minute and 100 a day for a Groq model. When all models rest, the gateway waits up to 25 seconds for one before it gives up.
 

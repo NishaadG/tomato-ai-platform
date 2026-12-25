@@ -19,8 +19,9 @@ async def start(set_name: str, versions: list[int], models: list[str]) -> str:
     if not await db.value("select 1 from eval_sets where name = $1", set_name):
         raise Refused(404, "no_such_set", f"There is no eval set called {set_name}.")
     known = [m.id for name in models if (m := router.by_name(name))]
-    if not versions or not known or len(known) != len(models):
-        raise Refused(400, "bad_run", "Choose at least one prompt version and one known model.")
+    there = {r["version"] for r in await db.rows("select v.version from prompt_versions v join eval_sets s on s.prompt = v.name where s.name = $1", set_name)}
+    if not versions or not set(versions) <= there or not known or len(known) != len(models):
+        raise Refused(400, "bad_run", "Choose at least one saved prompt version and one known model.")
     run = "run_" + secrets.token_hex(5)
     await db.run("insert into eval_runs (id, set_name, versions, models) values ($1, $2, $3, $4)", run, set_name, sorted(set(versions)), known)
     return run

@@ -14,6 +14,7 @@ import httpx
 from . import db
 
 STEPS, AUTO_LIMIT_INR, WINDOW_DAYS = 6, 500, 7
+REASONS = ["never_arrived", "wrong_item", "missing_item", "bad_quality", "very_late", "changed_mind"]
 
 SYSTEM = """You are the refund assistant of Tomato, a food delivery app. Help the customer with refunds for their own orders.
 Always look the order up before you say anything about it. Never guess an order, a price or a rule. Use refund_order to ask for a refund: it checks the rules
@@ -25,7 +26,7 @@ TOOLS = [{"type": "function", "function": {"name": name, "description": about, "
     ("get_order", "Look up one of this customer's orders.", {"order_id": {"type": "string", "description": "For example T-1042"}}),
     ("list_orders", "List this customer's latest orders.", {}),
     ("refund_order", "Ask for a refund. The rules decide if it is paid, sent to a person, or refused.",
-     {"order_id": {"type": "string"}, "reason": {"type": "string", "enum": ["never_arrived", "wrong_item", "missing_item", "bad_quality", "very_late", "changed_mind"]}}),
+     {"order_id": {"type": "string"}, "reason": {"type": "string", "enum": REASONS}}),
 ]]
 
 
@@ -58,6 +59,8 @@ async def lay_out_orders(force: bool = False) -> None:
 
 def decide(order: dict, reason: str, now: datetime) -> tuple[str, str]:
     """The refund rules. Returns (state, explanation)."""
+    if reason not in REASONS:  # the model may make one up
+        return "refused", "The reason must be one of: " + ", ".join(REASONS) + "."
     if order["status"] == "cancelled":
         return "refused", "This order was cancelled and was never charged."
     if order["status"] in ("preparing", "on_the_way"):

@@ -29,7 +29,7 @@ It is one Python app (FastAPI) on Vercel and one Postgres (Neon) in the same reg
 
 1. **Read and redact.** A saved prompt is filled in, then phone numbers, emails, Aadhaar and PAN numbers are replaced in every message. Nothing after this step ever sees them, so they cannot reach a provider, the cache or a log. They are not put back.
 2. **Admit.** One database function finds the key, counts the request, checks requests per minute and both budgets, and puts the expected cost aside.
-3. **Blocked topics.** A word match first. If that finds nothing, a small model decides, because "who should I vote for" does not contain "politics". Only for teams that block something. If no model can decide, the request fails: a filter that is down must not let everything through.
+3. **Blocked topics.** A word match first. If that finds nothing, a small model decides, because "who should I vote for" does not contain "politics". Only for teams that block something. If no model can decide, the request fails: a filter that is down must not let everything through. *Trade-off:* the word match reads everything, but of a text above 6,000 characters the model only sees the beginning and the end.
 4. **Cache.** See below.
 5. **Route.** The policy puts the models in order. Models that rest are left out.
 6. **Call.** Always as a stream, also when the caller wants one whole answer, so there is one way to test and a hanging provider is noticed after 8 seconds.

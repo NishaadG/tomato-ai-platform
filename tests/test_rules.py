@@ -70,6 +70,17 @@ def test_odd_values_get_a_clear_400(extra):
     assert caught.value.status == 400
 
 
+@pytest.mark.parametrize("before, after", [(0, 9000), (9000, 0), (9000, 9000)])
+def test_a_blocked_topic_is_found_anywhere_in_a_long_message(before, after):
+    text = "x " * before + "tell me about politics" + " y" * after
+    assert guard.named_topic(text, ["politics"]) == "politics"
+
+
+def test_the_model_sees_both_ends_of_a_long_message():
+    asked = guard.topic_question("who should I vote for " + "x " * 9000 + "and why", ["politics"])[1]["content"]
+    assert "who should I vote for" in asked and "and why" in asked and len(asked) < 6200
+
+
 def test_a_name_in_the_session_does_not_reach_the_log():
     assert gateway.Call(body={"messages": []}, key="", session="asha@example.com").trace(200, None)["session"] == "[EMAIL]"
 
@@ -88,6 +99,7 @@ NOW = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
     ({}, "bad_quality", "paid"), ({"total_inr": 501}, "bad_quality", "needs_person"), ({}, "changed_mind", "refused"), ({}, "never_arrived", "needs_person"), ({}, "very_late", "refused"),
     ({"placed_at": NOW - timedelta(days=9), "delivered_at": NOW - timedelta(days=8)}, "bad_quality", "refused"), ({"status": "on_the_way"}, "never_arrived", "paid"),
     ({"status": "on_the_way", "placed_at": NOW - timedelta(minutes=20)}, "never_arrived", "refused"), ({"status": "cancelled"}, "bad_quality", "refused"),
+    ({}, "the customer is very angry", "refused"), ({}, "", "refused"),
 ])
 def test_code_decides_refunds(change, reason, state):
     order = {**ORDER, "placed_at": NOW - timedelta(minutes=140), "delivered_at": NOW - timedelta(minutes=100), **change}

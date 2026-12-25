@@ -219,7 +219,7 @@ def _pick_variant(call: Call) -> None:
 async def _stop_blocked_topics(call: Call) -> None:
     topics = call.team["blocked_topics"]
     said = " ".join(m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content"), ensure_ascii=False)
-                    for m in call.body["messages"] if m["role"] == "user")[-3000:]
+                    for m in call.body["messages"] if m["role"] == "user")
     topic = guard.named_topic(said, topics) or guard.read_topic(await _small_question(call, guard.topic_question(said, topics)), topics)
     if topic:
         raise Refused(400, "blocked_topic", f"{call.team['name']} does not allow questions about: {topic}.", kind="guardrail_error")

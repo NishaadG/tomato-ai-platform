@@ -237,7 +237,7 @@ async def _from_cache(call: Call) -> dict | None:
     hit, vector = await cache.exact(team["id"], scope, text), None
     if not hit:
         start = time.perf_counter()
-        vector = await providers.embed(text)
+        vector = await providers.embed(text, mock=bool(call.plan["first"] and call.plan["first"].provider == "mock"))
         call.waited += time.perf_counter() - start
         if vector:
             hit, clear = await cache.similar(team["id"], scope, text, vector, team["cache_threshold"])

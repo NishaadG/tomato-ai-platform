@@ -91,8 +91,8 @@ async def numbers(period: str = "24h", team: str = "") -> dict:
     series = await db.rows(f"""select date_bin($3::text::interval, at, 'epoch'::timestamptz) as at, count(*) as requests, count(*) filter (where status >= 500 or status = 499) as errors,
           percentile_cont(0.5) within group (order by ms) filter (where status = 200) as p50, percentile_cont(0.95) within group (order by ms) filter (where status = 200) as p95,
           count(*) filter (where cache = 'hit') as hits, sum(inr)::float as inr from traces where {where} group by 1 order by 1""", *args, bucket)
-    teams = await db.rows(f"""select t.id, t.name, count(*) as requests, sum(x.inr)::float as inr, sum(x.tokens_in + x.tokens_out) as tokens from traces x join teams t on t.id = x.team_id
-          where {where} group by t.id, t.name order by inr desc, requests desc limit 12""", *args)
+    teams = await db.rows(f"""select case when t.is_eval then 'eval' else t.id end as id, case when t.is_eval then 'Eval teams' else t.name end as name, count(*) as requests, sum(x.inr)::float as inr, sum(x.tokens_in + x.tokens_out) as tokens from traces x join teams t on t.id = x.team_id
+          where {where} group by 1, 2 order by inr desc, requests desc limit 12""", *args)
     models = await db.rows(f"""select provider, model, count(*) as requests, percentile_cont(0.5) within group (order by ms)::int as p50, percentile_cont(0.95) within group (order by ms)::int as p95,
           sum(inr)::float as inr from traces where {where} and model is not null and status = 200 group by 1, 2 order by requests desc""", *args)
     # A caller rarely sees a provider's failure, because the next one answers. So failures are counted from the attempts.

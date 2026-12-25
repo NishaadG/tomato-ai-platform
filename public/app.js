@@ -56,8 +56,9 @@ function buckets(series, period, step) {
   return out;
 }
 const nice = (max) => { const p = 10 ** Math.floor(Math.log10(max || 1)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= max) || 1; };
+const chartWidth = () => { const main = $("#main"), pad = parseFloat(getComputedStyle(main).paddingLeft) * 2, inner = main.clientWidth - pad; return Math.max(260, innerWidth > 1080 ? (inner - 16) / 2 - 38 : inner - (innerWidth > 460 ? 38 : 30)); };
 function frame(points, max, label, period) {
-  const W = 760, H = 210, left = 50, right = 46, top = 10, bottom = 26, x = (n) => left + (W - left - right) * (n + 0.5) / points.length, y = (v) => top + (H - top - bottom) * (1 - v / max);
+  const W = chartWidth(), H = 210, left = 50, right = 16, top = 10, bottom = 26, x = (n) => left + (W - left - right) * (n + 0.5) / points.length, y = (v) => top + (H - top - bottom) * (1 - v / max);
   const when = (at) => new Date(at).toLocaleString("en-IN", period === "1h" || period === "24h" ? { hour: "2-digit", minute: "2-digit", hour12: false } : { day: "numeric", month: "short" });
   const lines = [0, 0.5, 1].map((f) => html`<line class="grid-line" x1="${left}" x2="${W - right}" y1="${y(max * f)}" y2="${y(max * f)}"/><text x="${left - 8}" y="${y(max * f) + 4}" text-anchor="end">${label(max * f)}</text>`);
   const ticks = [0, Math.floor(points.length / 2), points.length - 1].map((n, i) => html`<text x="${x(n)}" y="${H - 6}" text-anchor="${["start", "middle", "end"][i]}">${when(points[n].at)}</text>`);

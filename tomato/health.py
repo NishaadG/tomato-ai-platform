@@ -92,12 +92,14 @@ async def good(model: str, ms: float) -> None:
 
 
 async def bad(model: str, error: str) -> None:
+    """One failure. When it is already open, calls that were still on their way may fail too: those do not make the rest longer."""
     r = await db.row(
         """insert into health as h (model, fails, last_error) values ($1, 1, $2)
            on conflict (model) do update set last_error = $2, updated_at = now(), probe_until = null,
-             fails = case when h.fails + 1 >= $3 or h.trips > 0 then 0 else h.fails + 1 end,
-             open_until = case when h.fails + 1 >= $3 or h.trips > 0 then now() + make_interval(secs => least($4 * power(2, h.trips), $5)) else h.open_until end,
-             trips = case when h.fails + 1 >= $3 or h.trips > 0 then h.trips + 1 else 0 end returning *""",
+             fails = case when h.open_until > now() then h.fails when h.fails + 1 >= $3 or h.trips > 0 then 0 else h.fails + 1 end,
+             open_until = case when h.open_until > now() then h.open_until
+               when h.fails + 1 >= $3 or h.trips > 0 then now() + make_interval(secs => least($4 * power(2, least(h.trips, 10)), $5)) else h.open_until end,
+             trips = case when h.open_until > now() then h.trips when h.fails + 1 >= $3 or h.trips > 0 then h.trips + 1 else 0 end returning *""",
         model, error[:300], LIMIT, float(REST_S), float(LONGEST_S))
     _view[model] = r
 

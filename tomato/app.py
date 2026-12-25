@@ -1,6 +1,7 @@
 """The web app. The gateway's own addresses are here, the control plane is in admin.py."""
 import os
 import secrets
+import traceback
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -42,7 +43,13 @@ async def chat(request: Request):
                                      headers=call.headers() | {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
         await gateway.settle(call)
         return JSONResponse(gateway.answer_body(call, answer), headers=call.headers(), background=BackgroundTask(gateway.afterwards, call))
-    except Refused as error:
+    except Exception as problem:
+        if isinstance(problem, Refused):
+            error = problem
+        else:  # a mistake of ours: the caller gets a proper answer, the details go to the log
+            traceback.print_exception(problem)
+            error = Refused(500, "internal_error", "Something went wrong inside the gateway. The trace has been stored.", kind="server_error")
+
         async def store():
             await gateway.settle(call, error.status, error.code)
             await gateway.afterwards(call, worked=False)

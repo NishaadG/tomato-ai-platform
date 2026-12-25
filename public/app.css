@@ -62,7 +62,7 @@ main { padding: 26px clamp(16px, 3vw, 40px) 60px; min-width: 0; max-width: 1360p
   --t: 7px; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--t)) 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--t)) 100%; }
 .ticket:hover { filter: brightness(.97); } .ticket b { display: block; font: 700 1.08rem/1.15 var(--sign); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket span { display: flex; justify-content: space-between; gap: 6px; } .ticket span i { font-style: normal; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ticket hr { border: 0; border-top: 1px dashed var(--line-strong); margin: 7px 0; } .ticket .mark { margin-top: 7px; }
+.ticket hr { border: 0; border-top: 1px dashed var(--line-strong); margin: 7px 0; } .ticket .mark { margin-top: 7px; justify-content: flex-start; }
 .ticket.new { animation: hang .5s cubic-bezier(.2, 1.3, .5, 1); transform-origin: 50% 0; } @keyframes hang { from { transform: translateY(-60%) rotate(-3deg); opacity: 0; } }
 
 .mark { display: inline-flex; align-items: center; gap: 5px; font: 600 .8rem/1.3 var(--body); white-space: nowrap; } .mark::before { content: attr(data-i); font-weight: 700; }

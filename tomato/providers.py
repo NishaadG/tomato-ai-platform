@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections.abc import AsyncIterator
 
 import httpx
@@ -17,6 +18,7 @@ COMMON = {"messages", "temperature", "top_p", "max_tokens", "stop", "tools", "to
 EXTRA = {"gemini": {"reasoning_effort"}, "mistral": {"presence_penalty", "frequency_penalty", "parallel_tool_calls"},
          "groq": {"seed", "presence_penalty", "frequency_penalty", "parallel_tool_calls", "reasoning_effort"}}
 _client: httpx.AsyncClient | None = None
+_embed_rest = 0.0
 
 
 class ProviderError(Exception):
@@ -42,7 +44,7 @@ def use(new: httpx.AsyncClient | None) -> None:
 
 def shape(model: Model, body: dict) -> dict:
     """Our caller's request, rewritten so this provider accepts it."""
-    out = {k: v for k, v in body.items() if k in COMMON | EXTRA[model.provider] and v is not None}
+    out = {k: v for k, v in body.items() if k in COMMON | EXTRA.get(model.provider, set()) and v is not None}
     if body.get("max_completion_tokens"):
         out["max_tokens"] = body["max_completion_tokens"]
     messages = []
@@ -81,7 +83,7 @@ def _tool_call(provider: str, call: dict) -> dict:
 
 
 def _error(status: int, text: str, headers) -> ProviderError:
-    message = " ".join(text.split())[:400]
+    message = re.sub(r"\borg_\w+", "org_...", " ".join(text.split()))[:400]
     if status == 429:
         asked = re.search(r'retryDelay"?:\s*"?([\d.]+)s|try again in ([\d.]+)s|retry in ([\d.]+)s', text)
         wait = float(headers.get("retry-after") or 0) if re.fullmatch(r"[\d.]+", headers.get("retry-after") or "") else 0
@@ -98,7 +100,7 @@ async def stream(model: Model, body: dict, idle_s: float = 25) -> AsyncIterator[
     finished = False
     try:
         async with client().stream("POST", f"{base}/chat/completions", json=shape(model, body), timeout=httpx.Timeout(idle_s, connect=4),
-                                   headers={"Authorization": f"Bearer {os.environ.get(key, '')}"}) as r:
+                                   headers={"Authorization": f"Bearer {os.environ.get(key) or 'none'}"}) as r:
             if r.status_code != 200:
                 raise _error(r.status_code, (await r.aread()).decode("utf8", "replace"), r.headers)
             async for line in r.aiter_lines():
@@ -130,12 +132,19 @@ def _event(data: dict) -> dict:
     return {"delta": delta, "finish": choice.get("finish_reason"), "usage": data.get("usage")}
 
 
-async def embed(text: str, timeout: float = 1.5) -> str | None:
-    """The meaning of a text as a vector, written the way pgvector reads it. None when we cannot get one in time."""
-    base, key = PROVIDERS[EMBED_PROVIDER]
+async def embed(text: str, timeout: float = 1.5, mock: bool = False) -> str | None:
+    """The meaning of a text as a vector, written the way pgvector reads it. None when we cannot get one in time.
+    After a refusal we do not ask again for a while, so a used-up quota does not slow every request down."""
+    global _embed_rest
+    if time.monotonic() < _embed_rest and not mock:
+        return None
+    base, key = PROVIDERS["mock" if mock else EMBED_PROVIDER]
     try:
         r = await client().post(f"{base}/embeddings", json={"model": EMBED_MODEL, "input": text, "dimensions": EMBED_SIZE}, timeout=timeout,
-                                headers={"Authorization": f"Bearer {os.environ.get(key, '')}"})
-        return json.dumps(r.json()["data"][0]["embedding"]) if r.status_code == 200 else None
+                                headers={"Authorization": f"Bearer {os.environ.get(key) or 'none'}"})
+        if r.status_code == 200:
+            return json.dumps(r.json()["data"][0]["embedding"])
+        _embed_rest = time.monotonic() + (600 if "PerDay" in r.text else 20)
     except (httpx.HTTPError, ValueError, KeyError, IndexError):
-        return None
+        _embed_rest = time.monotonic() + 5
+    return None

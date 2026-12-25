@@ -50,7 +50,7 @@ Budgets are money, so checking and reserving must be one step. `admit()` locks t
 - 429: no retry. The model rests for as long as the provider says.
 - Timeout, broken line, an answer without an end: next model.
 - 400: the request may be the problem. If a second provider also says no, the caller gets the 400.
-- Everything failed, but a model is only resting: if it is free within 10 seconds we wait for it. A slow answer is better than none.
+- Everything failed, but a model is only resting: if it is free within 25 seconds we wait for it. A slow answer is better than none.
 - After the first word is out we cannot switch, two half answers would be glued together. The stream ends with a clear error, and the trace says so.
 
 ### The circuit breaker

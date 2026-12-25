@@ -95,7 +95,7 @@ We chose the rules while looking at these pairs, so expect real traffic to do a 
 
 Version 2 was written after seeing where version 1 went wrong, on the same 12 messages.
 
-**About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. The likes in the A/B table come from that script too: it plays a reader who prefers short lines. Free plans also mean about 15 calls a minute for a Gemini model, and 10 a minute and 100 a day for a Groq model. When all models rest, the gateway waits up to 10 seconds for one before it gives up.
+**About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. The likes in the A/B table come from that script too: it plays a reader who prefers short lines. Free plans also mean about 15 calls a minute for a Gemini model, and 10 a minute and 100 a day for a Groq model. When all models rest, the gateway waits up to 25 seconds for one before it gives up.
 
 ## Run it yourself
 

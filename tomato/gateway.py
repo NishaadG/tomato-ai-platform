@@ -22,7 +22,7 @@ from .catalog import Model, live_providers
 from .providers import ProviderError
 
 MAX_TRIES, FIRST_WORD_S, TOTAL_S = 6, 8, 50
-WAIT_S = 10  # when every other model has failed, we wait this long for one that rests, rather than give up
+WAIT_S = 25  # when every other model has failed, we wait this long for one that rests, rather than give up
 
 
 class Refused(Exception):

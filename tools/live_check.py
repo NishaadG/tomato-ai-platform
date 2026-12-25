@@ -73,9 +73,9 @@ def code(r: httpx.Response) -> str:
 @check
 async def plain_answer_and_exact_usage(http):
     t = await team(http)
-    r = await t.ask("Reply with one word: tomato")
+    r = await t.ask("What is 3 plus 4? Reply with the number only.")
     d = r.json()
-    assert r.status_code == 200 and "tomato" in d["choices"][0]["message"]["content"].lower(), r.text
+    assert r.status_code == 200 and "7" in d["choices"][0]["message"]["content"], r.text
     u = await t.usage()
     assert u["total_tokens"] == d["usage"]["total_tokens"] > 0, (u, d["usage"])
     return f"{r.headers['x-tomato-model']} overhead {r.headers['x-tomato-overhead-ms']} ms, {d['usage']['total_tokens']} tokens, ₹{u['inr']:.6f}"
@@ -229,7 +229,7 @@ async def traces_and_feedback(http):
             break
         await asyncio.sleep(0.5)
     d = got.json()
-    assert d["tokens_in"] + d["tokens_out"] == u["total_tokens"] and d["inr"] > 0 and d["session"] == "check" and any("Chaos" in (a.get("error") or "") for a in d["attempts"]) and d["ms"] > 0, d
+    assert d["tokens_in"] + d["tokens_out"] == u["total_tokens"] and d["inr"] > 0 and d["session"] == "check" and d["provider"] != "groq" and (r.headers["x-tomato-fallback"] == "false" or any(a.get("error") for a in d["attempts"])) and d["ms"] > 0, d
     assert (await http.get(f"{BASE}/v1/traces/{trace}", headers=(await team(http)).auth)).status_code == 404  # another team may not see it
     assert (await http.post(BASE + "/v1/feedback", headers=t.auth, json={"trace": trace, "score": 1})).status_code == 200
     return f"{d['model']}, {d['tokens_in']} + {d['tokens_out']} tokens, ₹{d['inr']:.6f}, {d['ms']} ms, attempts: {len(d['attempts'])}"

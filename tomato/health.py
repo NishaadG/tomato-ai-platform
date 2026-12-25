@@ -16,6 +16,7 @@ from .catalog import MODELS
 
 LIMIT, REST_S, LONGEST_S, VIEW_S = 3, 20, 300, 2.0
 _view: dict[str, dict] = {}
+_good: dict[str, list] = {}
 _seen_at = 0.0
 _refresh: asyncio.Task | None = None
 
@@ -50,6 +51,7 @@ async def look() -> dict[str, dict]:
 def forget() -> None:
     global _seen_at, _refresh
     _view.clear()
+    _good.clear()
     _seen_at, _refresh = 0.0, None
 
 
@@ -83,11 +85,19 @@ async def may_try(model: str) -> bool:
 
 
 async def good(model: str, ms: float) -> None:
+    """One success. While all is well these are gathered and written once a second, so busy models do not fight over one row."""
+    waiting = _good.setdefault(model, [0, ms, 0.0])
+    waiting[0] += 1
+    waiting[1] = waiting[1] * 0.8 + ms * 0.2
+    if state(model) != "trying" and model in _view and not _view[model]["fails"] and time.monotonic() - waiting[2] < 1:
+        return
+    times, ms = waiting[0], waiting[1]
+    waiting[0], waiting[2] = 0, time.monotonic()
     r = await db.row(
-        """insert into health as h (model, used, ewma_ms) values ($1, 1, $2)
+        """insert into health as h (model, used, ewma_ms) values ($1, $3, $2)
            on conflict (model) do update set fails = 0, trips = 0, open_until = null, probe_until = null, updated_at = now(),
-             used = case when h.day = current_date then h.used + 1 else 1 end, day = current_date,
-             ewma_ms = coalesce(h.ewma_ms * 0.8 + $2 * 0.2, $2) returning *""", model, ms)
+             used = case when h.day = current_date then h.used + $3 else $3 end, day = current_date,
+             ewma_ms = coalesce(h.ewma_ms * 0.8 + $2 * 0.2, $2) returning *""", model, ms, times)
     _view[model] = r
 
 

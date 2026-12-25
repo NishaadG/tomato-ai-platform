@@ -15,6 +15,10 @@ async def _prepare(conn: asyncpg.Connection) -> None:
         await conn.set_type_codec(kind, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
 
+async def _nothing(_: asyncpg.Connection) -> None:
+    """We never change a connection's settings, so there is nothing to undo when it goes back. This saves a trip per query."""
+
+
 async def pool() -> asyncpg.Pool:
     global _pool, _lock
     if _pool is None:
@@ -23,7 +27,7 @@ async def pool() -> asyncpg.Pool:
             if _pool is None:
                 settings = {"search_path": os.environ["DB_SCHEMA"] + ",public"} if os.environ.get("DB_SCHEMA") else {}
                 url = os.environ["DATABASE_URL_UNPOOLED" if settings else "DATABASE_URL"]
-                _pool = await asyncpg.create_pool(url, min_size=1, max_size=12, init=_prepare, server_settings=settings,
+                _pool = await asyncpg.create_pool(url, min_size=1, max_size=30, init=_prepare, reset=_nothing, server_settings=settings,
                                                   max_inactive_connection_lifetime=60, command_timeout=15)
     return _pool
 

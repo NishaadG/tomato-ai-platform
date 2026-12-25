@@ -52,6 +52,7 @@ class Call:
     held: bool = False
     redacted: dict = field(default_factory=dict)
     attempts: list = field(default_factory=list)
+    laps: dict = field(default_factory=dict)
     model: Model | None = None
     cache: str = "off"
     usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
@@ -69,15 +70,23 @@ class Call:
     def ms(self) -> int:
         return round((time.perf_counter() - self.began) * 1000)
 
+    def lap(self, name: str) -> None:
+        """Notes how much of our own time a step took."""
+        ours = (time.perf_counter() - self.began - self.waited) * 1000
+        self.laps[name] = ours - sum(self.laps.values())
+
     def out_now(self) -> None:
         """The first piece of the answer leaves: from here on we only pass things through."""
         if self.overhead_ms is None:
             self.first_ms = self.ms()
+            self.lap("model")
             self.overhead_ms = round((time.perf_counter() - self.began - self.waited) * 1000, 1)
 
     def headers(self) -> dict[str, str]:
         out = {"X-Tomato-Trace": self.id, "X-Tomato-Cache": self.cache, "X-Tomato-Fallback": str(self.fell_back()).lower(),
                "X-Tomato-Overhead-Ms": str(self.overhead_ms if self.overhead_ms is not None else "")}
+        if self.laps:
+            out["Server-Timing"] = ", ".join(f"{name};dur={ms:.1f}" for name, ms in self.laps.items())
         if self.model:
             out |= {"X-Tomato-Provider": self.model.provider, "X-Tomato-Model": self.model.id}
         if self.limit is not None:
@@ -121,6 +130,7 @@ async def prepare(call: Call) -> AsyncIterator[dict] | dict:
     room = min(body.get("max_tokens") or body.get("max_completion_tokens") or 300, 300)
     ticket = await db.value("select admit($1, $2, $3, $4)", key_hash(call.key), call.id, size + room, router.by_name("gemini-3.5-flash-lite").inr(size, room))
     _admitted(call, ticket)
+    call.lap("limits")
 
     try:
         call.plan = router.plan(str(body.get("model") or "auto"), call.team["policy"], ticket.get("routes") or {})
@@ -128,7 +138,10 @@ async def prepare(call: Call) -> AsyncIterator[dict] | dict:
         if call.team["blocked_topics"]:
             await _stop_blocked_topics(call)
         await health.look()
-        if found := await _from_cache(call):
+        call.lap("guard")
+        found = await _from_cache(call)
+        call.lap("cache")
+        if found:
             return found
         schema = guard.wanted_schema(body.get("response_format"))
         if schema is not None and not body.get("tools"):
@@ -331,10 +344,10 @@ async def _pass_on(call: Call, model: Model, events, head: list, note: dict, sta
     usage, letters = {}, 0
     try:
         for event in head:
-            usage, letters = event["usage"] or usage, letters + len(json.dumps(event["delta"]))
+            usage, letters = event["usage"] or usage, letters + len(event["delta"].get("content", "") or str(event["delta"]))
             yield event
         async for event in events:
-            usage, letters = event["usage"] or usage, letters + len(json.dumps(event["delta"]))
+            usage, letters = event["usage"] or usage, letters + len(event["delta"].get("content", "") or str(event["delta"]))
             yield event
     except ProviderError as error:
         note["error"] = f"broke off halfway: {error}"[:300]
@@ -402,12 +415,29 @@ async def settle(call: Call, status: int = 200, error: str | None = None) -> Non
             await db.run("insert into trace_queue (body) values ($1)", call.trace(status, error))
 
 
+_drain = {"busy": False, "more": False}
+
+
+async def drain() -> None:
+    """Moves waiting traces into the store. One worker per copy of the app is enough: it goes round again if more came in."""
+    _drain["more"] = True
+    if _drain["busy"]:
+        return
+    _drain["busy"] = True
+    try:
+        while _drain["more"]:
+            _drain["more"] = False
+            await db.value("select drain()")
+    finally:
+        _drain["busy"] = False
+
+
 async def afterwards(call: Call, worked: bool = True) -> None:
     """Work the caller does not wait for."""
     try:
         for model, ms in call.worked:
             await health.good(model, ms)
-        await db.value("select drain()")
+        await drain()
         if not worked:
             return
         if call.keep and call.answer and call.answer["finish_reason"] == "stop" and call.answer["message"].get("content"):

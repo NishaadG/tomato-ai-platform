@@ -23,7 +23,7 @@ def line(name: str, values: list[float], unit: str = "ms") -> None:
 
 
 async def main() -> None:
-    added, first, whole, wrong = [], [], [], []
+    added, first, whole, wrong, laps = [], [], [], [], {}
     limits = httpx.Limits(max_connections=AT_ONCE + 5, max_keepalive_connections=AT_ONCE + 5)
     async with httpx.AsyncClient(timeout=40, limits=limits, headers={"Authorization": "Bearer " + os.environ["LOAD_TEST_KEY"]}) as http:
         async def lane(end: float, keep: bool) -> None:
@@ -38,6 +38,9 @@ async def main() -> None:
                     if r.status_code != 200 or not done or began is None:
                         raise RuntimeError(f"status {r.status_code}, finished: {done}")
                     if keep:
+                        for part in r.headers.get("server-timing", "").split(", "):
+                            name, _, ms = part.partition(";dur=")
+                            laps.setdefault(name, []).append(float(ms or 0))
                         added.append(float(r.headers["x-tomato-overhead-ms"])), first.append((began - start) * 1000), whole.append((time.perf_counter() - start) * 1000)
                 except (httpx.HTTPError, RuntimeError) as error:
                     wrong.append(f"{type(error).__name__} {error}")
@@ -51,6 +54,8 @@ async def main() -> None:
         print("failures:", json.dumps(sorted(set(wrong))[:3]))
     print(f"{AT_ONCE} streams at once for {took:.0f} s: {len(added)} answers, {len(added) / took:.0f} a second, {len(wrong) - wrong_before} failed (warm-up: {wrong_before})")
     line("added by the gateway", added)
+    for name, values in laps.items():
+        line("  of that: " + name, values)
     line("first word, seen from here", first)
     line("whole answer, seen from here", whole)
 

@@ -10,7 +10,7 @@ create table if not exists teams (
 
 create table if not exists api_keys (
   hash text primary key, team_id text not null references teams on delete cascade, name text not null, prefix text not null,
-  rpm int, hits timestamptz[] not null default '{}', created_at timestamptz not null default now(), revoked_at timestamptz);
+  rpm int, hits int[] not null default array_fill(0, array[60]), last_sec bigint not null default 0, created_at timestamptz not null default now(), revoked_at timestamptz);
 
 -- What a team has used this month, and money put aside for calls that are still running.
 create table if not exists usage (
@@ -32,7 +32,7 @@ create table if not exists health (
 
 create table if not exists cache_entries (
   id bigserial primary key, team_id text not null references teams on delete cascade, scope text not null, question_hash text not null,
-  question text not null, embedding vector(768), answer jsonb not null, trace_id text not null, hits int not null default 0,
+  question text not null, embedding halfvec(768), answer jsonb not null, trace_id text not null, hits int not null default 0,
   created_at timestamptz not null default now(), expires_at timestamptz not null, unique (team_id, scope, question_hash));
 
 create table if not exists trace_queue (id bigserial primary key, body jsonb not null);
@@ -75,17 +75,24 @@ create table if not exists refunds (
 -- The one database call on the hot path before a model is called. It finds the key and its team, counts the request,
 -- checks the limits and puts the expected cost aside, all in one step, so 50 calls at once cannot slip past a budget.
 create or replace function admit(p_hash text, p_hold text, p_tokens int, p_inr numeric) returns jsonb language plpgsql as $$
-declare k api_keys; t teams; u usage; lim int; kept timestamptz[]; h_tokens bigint; h_inr numeric; this_month date := date_trunc('month', now());
+declare k api_keys; t teams; u usage; lim int; made int; s bigint := floor(extract(epoch from clock_timestamp())); h_tokens bigint; h_inr numeric; this_month date := date_trunc('month', now());
 begin
   perform set_config('synchronous_commit', 'off', true);  -- a crash may lose the last few counts, waiting for the disk costs more
   select * into k from api_keys where hash = p_hash and revoked_at is null for update;
   if not found then return '{"refuse":"key"}'; end if;
   select * into t from teams where id = k.team_id;
   lim := least(coalesce(k.rpm, t.rpm), t.rpm);
-  select coalesce(array_agg(x order by x), '{}') into kept from unnest(k.hits) x where x > now() - interval '60 seconds';
-  if cardinality(kept) >= lim then
-    return jsonb_build_object('refuse', 'rpm', 'limit', lim, 'team', to_jsonb(t), 'wait',
-      case when lim < 1 then 60 else ceil(extract(epoch from kept[cardinality(kept) - lim + 1] + interval '60 seconds' - now())) end);
+  -- Requests per minute: one counter for each of the last 60 seconds. The same small amount of work for any limit.
+  if s - k.last_sec >= 60 then k.hits := array_fill(0, array[60]);
+  else for i in 1 .. s - k.last_sec loop k.hits[(k.last_sec + i) % 60 + 1] := 0; end loop; end if;
+  select sum(x) into made from unnest(k.hits) x;
+  if made >= lim then
+    for i in 1 .. 60 loop  -- from the oldest second on: when have enough requests left the window?
+      made := made - k.hits[(s + i) % 60 + 1];
+      if made < lim then
+        return jsonb_build_object('refuse', 'rpm', 'limit', lim, 'team', to_jsonb(t), 'wait', i); end if;
+    end loop;
+    return jsonb_build_object('refuse', 'rpm', 'limit', lim, 'team', to_jsonb(t), 'wait', 60);
   end if;
   insert into usage (team_id, month) values (t.id, this_month) on conflict do nothing;
   select * into u from usage where team_id = t.id and month = this_month for update;
@@ -94,9 +101,10 @@ begin
     return jsonb_build_object('refuse', 'tokens', 'limit', t.budget_tokens, 'used', u.tokens_in + u.tokens_out, 'team', to_jsonb(t)); end if;
   if t.budget_inr is not null and u.inr + h_inr >= t.budget_inr then
     return jsonb_build_object('refuse', 'inr', 'limit', t.budget_inr, 'used', u.inr, 'team', to_jsonb(t)); end if;
-  update api_keys set hits = kept || clock_timestamp() where hash = p_hash;
+  k.hits[s % 60 + 1] := k.hits[s % 60 + 1] + 1;
+  update api_keys set hits = k.hits, last_sec = s where hash = p_hash;
   insert into holds values (p_hold, t.id, p_tokens, p_inr, now() + interval '6 minutes') on conflict do nothing;
-  return jsonb_build_object('team', to_jsonb(t), 'key', k.prefix, 'left', lim - cardinality(kept) - 1, 'limit', lim,
+  return jsonb_build_object('team', to_jsonb(t), 'key', k.prefix, 'left', lim - made - 1, 'limit', lim,
     'routes', (select jsonb_object_agg(r.name, to_jsonb(r)) from routes r where r.team_id = t.id));
 end $$;
 

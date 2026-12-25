@@ -43,7 +43,7 @@ It is one Python app (FastAPI) on Vercel and one Postgres (Neon) in the same reg
 ### Limits live in Postgres, not in Redis
 Budgets are money, so checking and reserving must be one step. `admit()` locks the key and the month's row, looks at what is used **plus what running calls have put aside**, and only then lets the call in. 50 calls at the same moment cannot all see the same free budget. The hold runs out after 6 minutes if the app dies. Requests per minute are 60 counters, one per second, so the work is the same for a limit of 3 or 100,000.
 
-*Trade-off:* each team has one row that its calls wait for, about 3 ms each. Redis would be faster, but would need its own answer for "what if one of the two stores fails". A budget can be passed by at most the difference between the estimate and the real cost of the calls already running.
+*Trade-off:* each team has one row that its calls wait for, about 3 ms each. Redis would be faster, but would need its own answer for "what if one of the two stores fails". The call that crosses the line is still answered and the next one is refused, so a budget can be passed by about the cost of one call.
 
 ### Failing over
 - 500, 502, 503: one more try on the same model after a random 0.2 to 0.5 seconds, then the next model, other providers first.

@@ -160,7 +160,7 @@ async function tryIt(main) {
     const h = (n) => r.headers.get("x-tomato-" + n), id = h("trace");
     if (!r.ok) { const d = await r.json(); out.textContent = `${r.status} ${d.error?.code}\n${d.error?.message}`; }
     else { const reader = r.body.pipeThrough(new TextDecoderStream()).getReader(); let rest = ""; for (;;) { const { value, done } = await reader.read(); if (done) break; rest += value; const lines = rest.split("\n"); rest = lines.pop(); for (const line of lines) if (line.startsWith("data: {")) { const d = JSON.parse(line.slice(6)); out.textContent += d.choices?.[0]?.delta?.content || (d.error ? `\n[${d.error.message}]` : ""); } } }
-    $("#did").innerHTML = html`<dl class="facts" style="margin-top:0">${[["Model", h("model") || "none was called"], ["Fallback used", h("fallback") === "true" ? "yes" : "no"], ["Cache", h("cache")], ["Added by the gateway", h("overhead-ms") ? ms(Number(h("overhead-ms"))) : "–"], ["Left this minute", r.headers.get("x-ratelimit-remaining-requests") ?? "–"]].map(([a, b]) => html`<div><dt>${a}</dt><dd>${b}</dd></div>`)}</dl><a class="button" href="#/requests/${id}">Open the trace</a>`;
+    $("#did").innerHTML = html`<dl class="facts" style="margin-top:0">${[["Model", h("model") || "none was called"], ["Fallback used", h("fallback") === "true" ? "yes" : "no"], ["Cache", { hit: "hit", miss: "miss", skipped: "not used" }[h("cache")] || "not used"], ["Personal data removed", h("redacted") || "none"], ["Added by the gateway", h("overhead-ms") ? ms(Number(h("overhead-ms"))) : "–"], ["Left this minute", r.headers.get("x-ratelimit-remaining-requests") ?? "–"]].map(([a, b]) => html`<div><dt>${a}</dt><dd>${b}</dd></div>`)}</dl><a class="button" href="#/requests/${id}">Open the trace</a>`;
   }); };
 }
 

@@ -1,6 +1,7 @@
 """Sends real requests through the gateway as the made-up teams, slowly enough for the free plans.
 
   python tools/traffic.py https://tomato-pass.vercel.app 60      (60 requests)
+  python tools/traffic.py https://tomato-pass.vercel.app 12 dish-writer      (12, only for this route)
 
 The dashboard only shows requests that really went through the gateway. This is where the first ones come from.
 Needs the team keys that tools/seed.py printed, for example SUPPORT_KEY.
@@ -33,6 +34,10 @@ MIX = [
     *[("RESTAURANTS_KEY", {"model": "auto", "messages": [{"role": "user", "content": t}]}, {}) for t in (
         "How can a small restaurant pack curry so that it does not spill?", "What is a good preparation time to promise for biryani?", "What is a good preparation time to promise for biryani?", "Draft a polite reply to a two star review about cold food")],
 ]
+
+
+if len(sys.argv) > 3:
+    MIX = [m for m in MIX if m[1]["model"] == sys.argv[3]]
 
 
 async def one(http: httpx.AsyncClient, key: str, body: dict, headers: dict) -> None:

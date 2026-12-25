@@ -90,6 +90,8 @@ class Call:
             out["Server-Timing"] = ", ".join(f"{name};dur={ms:.1f}" for name, ms in self.laps.items())
         if self.model:
             out |= {"X-Tomato-Provider": self.model.provider, "X-Tomato-Model": self.model.id}
+        if self.redacted:
+            out["X-Tomato-Redacted"] = ", ".join(f"{kind.lower()} {n}" for kind, n in self.redacted.items())
         if self.limit is not None:
             out |= {"X-RateLimit-Limit-Requests": str(self.limit), "X-RateLimit-Remaining-Requests": str(self.left)}
         return out

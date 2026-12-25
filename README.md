@@ -39,7 +39,7 @@ Or open **Try the gateway** in the app and pick a provider to break.
 | `POST /api/eval/team`, `GET /api/eval/providers` | for automatic checks, open when `EVAL_API=on` |
 
 Extra headers: `X-Tomato-Chaos: fail-provider=<name>`, `X-Tomato-Cache: off`, `X-Tomato-Session: <id>`. A saved prompt is used with `"prompt": {"name": "ticket-triage", "variables": {"app": "Tomato"}}` in the body.
-Every answer has `X-Tomato-Trace`, `-Provider`, `-Model`, `-Cache`, `-Fallback` and `-Overhead-Ms`.
+Every answer has `X-Tomato-Trace`, `-Provider`, `-Model`, `-Cache`, `-Fallback` and `-Overhead-Ms`, and `-Redacted` when personal data was taken out.
 
 ## What works
 
@@ -47,7 +47,7 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 
 | | Feature | Status |
 |---|---|---|
-| M1 | Streaming and tool calls over Gemini and Groq, a key per team | works. A third adapter, Mistral, is written and unit tested, but switched off on the live link until its account is active |
+| M1 | Streaming and tool calls over Gemini (3 models) and Groq (3 models), a key per team | works. A third adapter, Mistral, is written and unit tested, but switched off on the live link until its account is active |
 | M2 | Policy per route, fallback on 429, 5xx and timeouts, retries with backoff, circuit breaker | works |
 | M3 | Token and rupee budgets per team, requests per minute per key, clear 429s | works. Usage is the provider's own count |
 | M4 | Semantic cache per team, threshold and time to live per team, hit rate | works |
@@ -56,21 +56,23 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 | M7 | A trace per request, dashboard with p50, p95, error rate and spend by team | works |
 | M8 | Refund agent with tools, only through the gateway | works |
 | G1 | Admin pages | works |
-| G2 | 50 streams at once, under 50 ms added at p95 | works, 15 ms, see below |
+| G2 | 50 streams at once, under 50 ms added at p95 | works, 17 ms, see below |
 | G3 | Shadow traffic with a report | works |
 | Bonus | MCP server, A/B routing with live numbers, personal data in Hindi and Hinglish | works |
 
 **What it does not do:** it does not find names or street addresses in text, only the four kinds above and numbers said as words. A stream that breaks off halfway cannot be moved to another provider, the caller gets a clear error. Answers that must fit a JSON schema are checked first, so they do not arrive word by word.
 
+![One request, with every attempt behind it](docs/trace.png)
+
 ## Measured
 
-**Load** (`python tools/load.py https://tomato-pass.vercel.app 50 20`, 25 Dec 2026): 50 streams at once, 696 answers in 21 seconds, none failed.
+**Load** (`python tools/load.py https://tomato-pass.vercel.app 50 20`, 25 Dec 2026): 50 streams at once, 700 answers in 21 seconds, none failed.
 
 | Added by the gateway, before the first word | p50 | p95 | p99 |
 |---|---|---|---|
-| Total | 9.6 ms | **15.2 ms** | 34.1 ms |
-| of that: key, limits and budget | 3.0 ms | 5.5 ms | 8.3 ms |
-| of that: cache search | 6.5 ms | 10.3 ms | 29.6 ms |
+| Total | 8.8 ms | **17.2 ms** | 24.7 ms |
+| of that: key, limits and budget | 2.7 ms | 5.7 ms | 9.0 ms |
+| of that: cache search | 5.9 ms | 11.8 ms | 19.8 ms |
 
 The test talks to a mock provider that runs as its own function (`api/mock.py`), so no real model's speed is in these numbers. Time spent waiting for the provider and for the embedding is left out. On real traffic the embedding adds a few hundred milliseconds when a question is not in the cache word for word.
 
@@ -93,7 +95,7 @@ We chose the rules while looking at these pairs, so expect real traffic to do a 
 
 Version 2 was written after seeing where version 1 went wrong, on the same 12 messages.
 
-**About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. Free plans also mean about 15 calls a minute for a Gemini model and 10 for a Groq model.
+**About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. The likes in the A/B table come from that script too: it plays a reader who prefers short lines. Free plans also mean about 15 calls a minute for a Gemini model, and 10 a minute and 100 a day for a Groq model. When all models rest, the gateway waits up to 10 seconds for one before it gives up.
 
 ## Run it yourself
 
@@ -127,7 +129,7 @@ What the checks caught in the AI's work, all fixed and in the commit history:
 
 - Saved prompts were logged but never sent to the model. The request succeeded, only reading the answer showed it.
 - Under load the circuit breaker counted late failures again and again, until the rest time overflowed.
-- The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95, now it is one read and 15 ms in total.
+- The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95, now it is one read and 17 ms in total.
 - The first tests ran in the live database, because the host ignored a connection setting. The tests now check where they are before they start.
 - The cache's first version trusted likeness. Measuring it showed 28 wrong answers in 33.
 

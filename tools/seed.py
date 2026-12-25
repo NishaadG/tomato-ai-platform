@@ -52,6 +52,20 @@ CASES = [
     ("Your rider was so kind in the rain, please thank him.", "other", False),
     ("Khana do ghante se nahi aaya, bacche bhooke hain", "late", True),
 ]
+FRESH_CASES = [  # written after version 2 was finished, answers fixed before the first run: a fairer test than the messages it was written on
+    ("Ordered at 1 pm, it is 2:45 and the rider has not moved on the map.", "late", True),
+    ("It has been 20 minutes, is my dosa on the way?", "late", False),
+    ("There was a piece of glass in my daal.", "quality", True),
+    ("The box had leaked and the gravy was all over the bag.", "quality", False),
+    ("We all have stomach cramps since we ate the fish curry last night.", "quality", True),
+    ("I paid for two lassis and only one came.", "missing", False),
+    ("Mujhe paneer roll chahiye tha, aapne egg roll bhej diya", "missing", False),
+    ("The app took 340 rupees but the bill says 290.", "payment", False),
+    ("Coupon laga nahi, poora paisa kat gaya", "payment", False),
+    ("I have a new phone number, now I can't sign in.", "account", False),
+    ("How do I stop the app from sending me so many notifications?", "account", False),
+    ("Do you deliver in Nashik?", "other", False),
+]
 DISH = "Write one menu line of at most {{words}} words for this dish: {{dish}}. Say what it tastes like. No prices, no claims about health."
 
 async def main() -> None:
@@ -71,6 +85,10 @@ async def main() -> None:
         await db.run("insert into eval_sets values ('support-messages', 'ticket-triage', '12 made-up customer messages, in English and Hinglish')")
         for message, category, urgent in CASES:
             await db.run("insert into eval_cases (set_name, variables, checks) values ('support-messages', $1, $2)", {"app": "Tomato", "message": message}, {"json": {"category": category, "urgent": urgent}})
+    if not await db.value("select 1 from eval_sets where name = 'support-messages-fresh'"):
+        await db.run("insert into eval_sets values ('support-messages-fresh', 'ticket-triage', '12 more, written after version 2 was finished')")
+        for message, category, urgent in FRESH_CASES:
+            await db.run("insert into eval_cases (set_name, variables, checks) values ('support-messages-fresh', $1, $2)", {"app": "Tomato", "message": message}, {"json": {"category": category, "urgent": urgent}})
     await agent.lay_out_orders()
     print("seeded:", await db.row("select (select count(*) from teams) as teams, (select count(*) from orders) as orders, (select count(*) from eval_cases) as cases"))
     await db.close()

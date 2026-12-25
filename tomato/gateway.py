@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import cache, db, guard, health, prompts, providers, router
-from .catalog import MODELS, Model, live_providers
+from .catalog import Model, live_providers
 from .providers import ProviderError
 
 MAX_TRIES, FIRST_WORD_S, TOTAL_S = 6, 12, 50
@@ -202,16 +202,28 @@ async def _stop_blocked_topics(call: Call) -> None:
     topics = call.team["blocked_topics"]
     said = " ".join(m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content"), ensure_ascii=False)
                     for m in call.body["messages"] if m["role"] == "user")[-3000:]
-    topic = guard.named_topic(said, topics)
-    if not topic:
-        side = Call(body={}, key="", fail=call.fail)  # our own check, so the team does not pay for it
-        ask = {"messages": guard.topic_question(said, topics), "temperature": 0, "max_tokens": 200, "reasoning_effort": "low"}
-        answer = "".join([e["delta"].get("content", "") async for e in run_models(side, ask, all_at_once=True, policy="fastest")])
-        topic = guard.read_topic(answer, topics)
-        call.waited += side.waited
-        call.worked += side.worked
+    topic = guard.named_topic(said, topics) or guard.read_topic(await _small_question(call, guard.topic_question(said, topics)), topics)
     if topic:
         raise Refused(400, "blocked_topic", f"{call.team['name']} does not allow questions about: {topic}.", kind="guardrail_error")
+
+
+async def _small_question(call: Call, messages: list[dict]) -> str:
+    """A yes or no kind of question for our own use, to whichever model is fastest now. The team does not pay for it."""
+    side = Call(body={}, key="", fail=call.fail)
+    try:
+        ask = {"messages": messages, "temperature": 0, "max_tokens": 60}
+        return "".join([e["delta"].get("content", "") async for e in run_models(side, ask, all_at_once=True, policy="fastest")])
+    finally:
+        call.waited += side.waited
+        call.worked += side.worked
+
+
+async def same_question(call: Call, new: str, old: str) -> bool:
+    try:
+        async with asyncio.timeout(3):
+            return bool(re.search(r'"same"\s*:\s*true', await _small_question(call, cache.same_question(new, old))))
+    except (Refused, TimeoutError):
+        return False
 
 
 async def _from_cache(call: Call) -> dict | None:
@@ -228,7 +240,12 @@ async def _from_cache(call: Call) -> dict | None:
         start = time.perf_counter()
         vector = await providers.embed(text)
         call.waited += time.perf_counter() - start
-        hit = vector and await cache.similar(team["id"], scope, text, vector, team["cache_threshold"])
+        if vector:
+            hit, clear = await cache.similar(team["id"], scope, text, vector, team["cache_threshold"])
+            if hit and not clear and not await same_question(call, text, hit["question"]):
+                hit = None
+            elif hit:
+                await cache.count_hit(hit["id"])
     if hit:
         call.cache = "hit"
         call.attempts.append({"cache": hit["question"], "from": hit["trace_id"], "likeness": round(hit.get("likeness", 1.0), 4)})
@@ -411,7 +428,7 @@ async def _shadow(call: Call, model: Model | None) -> None:
         return
     side, start, problem, text = Call(body=call.body, key=""), time.perf_counter(), None, None
     try:
-        text = whole(side, [e async for e in _collect(side, model, call.body)])["message"]["content"]
+        text = whole(side, [e async for e in only(side, model, call.body)])["message"]["content"]
         await health.good(model.id, side.attempts[0].get("first_ms", 0))
     except ProviderError as error:
         problem = str(error)[:300]
@@ -423,12 +440,45 @@ async def _shadow(call: Call, model: Model | None) -> None:
                  round((time.perf_counter() - start) * 1000), call.cost, side.cost, likeness, problem)
 
 
-async def _collect(side: Call, model: Model, body: dict) -> AsyncIterator[dict]:
+async def only(call: Call, model: Model, body: dict) -> AsyncIterator[dict]:
+    """One model, no second choice. For shadow calls and evals, where the point is what this model says."""
     start, note = time.perf_counter(), {"model": model.id}
-    side.attempts.append(note)
-    async for event in _pass_on(side, model, providers.stream(model, body), [], note, start):
+    call.attempts.append(note)
+    async for event in _pass_on(call, model, providers.stream(model, body), [], note, start):
         note.setdefault("first_ms", round((time.perf_counter() - start) * 1000))
         yield event
+
+
+async def answer(call: Call) -> dict:
+    """The whole path for callers inside the app, such as the MCP server."""
+    try:
+        found = await prepare(call)
+        call.out_now()
+    except Refused as error:
+        await settle(call, error.status, error.code)
+        await afterwards(call, worked=False)
+        raise
+    await settle(call)
+    await afterwards(call)
+    return found
+
+
+async def usage_of(key: str) -> dict:
+    """What a key's team has used this month, and what it may use."""
+    r = await db.row("""select t.id as team, t.name, t.policy, least(coalesce(k.rpm, t.rpm), t.rpm) as rpm, t.budget_tokens, t.budget_inr::float, t.blocked_topics,
+                          coalesce(u.requests, 0) as requests, coalesce(u.tokens_in, 0) as tokens_in, coalesce(u.tokens_out, 0) as tokens_out, coalesce(u.inr, 0)::float as inr
+                        from api_keys k join teams t on t.id = k.team_id left join usage u on u.team_id = t.id and u.month = date_trunc('month', now())
+                        where k.hash = $1 and k.revoked_at is null""", key_hash(key))
+    if not r:
+        raise Refused(401, "invalid_api_key", "This API key is not known or was switched off.", kind="authentication_error")
+    return r | {"total_tokens": r["tokens_in"] + r["tokens_out"]}
+
+
+async def new_key(team_id: str, name: str, rpm: int | None = None) -> str:
+    """Only the hash is stored, so the key can be shown just this once."""
+    key = "tmt_" + secrets.token_urlsafe(24)
+    await db.run("insert into api_keys (hash, team_id, name, prefix, rpm) values ($1, $2, $3, $4, $5)", key_hash(key), team_id, name, key[:10], rpm)
+    return key
 
 
 def answer_body(call: Call, answer: dict) -> dict:
@@ -494,5 +544,3 @@ async def _close(call: Call, answer, events: list[dict], status: int, problem: s
         whole(call, events)
     await settle(call, status, problem)
 
-
-MODEL_NAMES = list(MODELS)

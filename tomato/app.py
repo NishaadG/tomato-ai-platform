@@ -6,11 +6,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from . import db, gateway
+from . import admin, db, gateway, mcp
 from .catalog import MODELS, POLICIES, live_providers
 from .gateway import Call, Refused
 
 app = FastAPI(title="Tomato AI Platform", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app.include_router(admin.api)
+app.include_router(mcp.mcp)
 
 
 def bearer(request: Request) -> str:
@@ -56,20 +58,35 @@ async def models():
 
 @app.get("/v1/usage")
 async def usage(request: Request):
-    """What the key's team has used this month, and what is left."""
-    r = await db.row("""select t.id as team, t.name, t.policy, least(coalesce(k.rpm, t.rpm), t.rpm) as rpm, t.budget_tokens, t.budget_inr::float, t.blocked_topics,
-                          coalesce(u.requests, 0) as requests, coalesce(u.tokens_in, 0) as tokens_in, coalesce(u.tokens_out, 0) as tokens_out, coalesce(u.inr, 0)::float as inr
-                        from api_keys k join teams t on t.id = k.team_id left join usage u on u.team_id = t.id and u.month = date_trunc('month', now())
-                        where k.hash = $1 and k.revoked_at is null""", gateway.key_hash(bearer(request)))
-    if not r:
-        raise Refused(401, "invalid_api_key", "This API key is not known or was switched off.", kind="authentication_error")
-    return r | {"total_tokens": r["tokens_in"] + r["tokens_out"]}
+    return await gateway.usage_of(bearer(request))
 
 
-async def new_key(team_id: str, name: str, rpm: int | None = None) -> str:
-    key = "tmt_" + secrets.token_urlsafe(24)
-    await db.run("insert into api_keys (hash, team_id, name, prefix, rpm) values ($1, $2, $3, $4, $5)", gateway.key_hash(key), team_id, name, key[:10], rpm)
-    return key
+@app.get("/v1/traces")
+async def traces(request: Request, limit: int = 20):
+    """A team's own requests, newest first."""
+    team = (await gateway.usage_of(bearer(request)))["team"]
+    return {"data": await admin.find_traces(team, limit=limit)}
+
+
+@app.get("/v1/traces/{trace_id}")
+async def trace(request: Request, trace_id: str):
+    team = (await gateway.usage_of(bearer(request)))["team"]
+    found = await db.row("select *, inr::float as inr from traces where id = $1 and team_id = $2", trace_id, team)
+    if not found:
+        raise Refused(404, "no_trace", "Your team has no trace with that id (yet).")
+    return found
+
+
+@app.post("/v1/feedback")
+async def feedback(request: Request):
+    """Thumbs up (1) or down (-1) for an answer. This is what A/B tests are judged by."""
+    team, body = (await gateway.usage_of(bearer(request)))["team"], await admin.body_of(request)
+    if body.get("score") not in (1, -1):
+        raise Refused(400, "bad_score", "score must be 1 or -1.")
+    done = await db.run("update traces set score = $3 where id = $1 and team_id = $2", str(body.get("trace")), team, body["score"])
+    if done == "UPDATE 0":
+        raise Refused(404, "no_trace", "Your team has no trace with that id (yet).")
+    return {"ok": True}
 
 
 @app.post("/api/eval/team")
@@ -89,7 +106,7 @@ async def eval_team(request: Request):
         raise Refused(429, "too_many_teams", "Too many eval teams in the last hour. Try again later.", 600, "rate_limit_error")
     team = "eval-" + secrets.token_hex(4)
     await db.run("insert into teams (id, name, rpm, budget_inr, blocked_topics, is_eval) values ($1, $2, $3, $4, $5, true)", team, "Eval " + team[5:], rpm, budget, topics)
-    return {"api_key": await new_key(team, "eval"), "team": team, "rpm": rpm, "budget_inr": budget, "blocked_topics": topics}
+    return {"api_key": await gateway.new_key(team, "eval"), "team": team, "rpm": rpm, "budget_inr": budget, "blocked_topics": topics}
 
 
 @app.get("/api/eval/providers")
@@ -101,4 +118,4 @@ async def eval_providers():
 
 @app.get("/api/health")
 async def alive():
-    return {"ok": await db.value("select true")}
+    return {"app": "tomato-pass", "ok": await db.value("select true")}

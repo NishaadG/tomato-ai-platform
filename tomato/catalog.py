@@ -9,6 +9,7 @@ PROVIDERS = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
     "mistral": ("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
     "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "mock": (os.environ.get("MOCK_URL", ""), "MOCK_KEY"),  # for load tests only: answers with fixed text, see api/mock.py
 }
 
 
@@ -39,12 +40,13 @@ MODELS = {m.id: m for m in [
     Model("mistral", "mistral-small-latest", 0.15, 0.60, 4, 800, 5000),
     Model("groq", "openai/gpt-oss-20b", 0.17, 0.36, 3, 600, 60),
     Model("groq", "openai/gpt-oss-120b", 0.33, 0.71, 4, 600, 60),
+    Model("mock", "mock-tomato", 0, 0, 0, 300, 10**9),
 ]}
 
 POLICIES = ("cheapest", "fastest", "best")
-EMBED_PROVIDER, EMBED_MODEL, EMBED_SIZE = "gemini", "gemini-embedding-001", 768
+EMBED_PROVIDER, EMBED_MODEL, EMBED_SIZE = "gemini", "gemini-embedding-2", 768
 
 
 def live_providers() -> list[str]:
-    """Providers we have a key for."""
-    return [name for name, (_, key) in PROVIDERS.items() if os.environ.get(key) and name not in os.environ.get("PROVIDERS_OFF", "").split(",")]
+    """Real providers we have a key for."""
+    return [name for name, (_, key) in PROVIDERS.items() if name != "mock" and os.environ.get(key) and name not in os.environ.get("PROVIDERS_OFF", "").split(",")]

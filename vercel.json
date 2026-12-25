@@ -1,7 +1,27 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "regions": ["iad1"],
-  "functions": { "api/index.py": { "maxDuration": 300, "excludeFiles": "{tests,tools,docs,public}/**" } },
-  "rewrites": [{ "source": "/(v1|api|mcp)(.*)", "destination": "/api/index" }]
+  "regions": [
+    "iad1"
+  ],
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{tests,tools,docs,public}/**"
+    },
+    "api/mock.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{tests,tools,docs,public,tomato}/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/mock/(.*)",
+      "destination": "/api/mock"
+    },
+    {
+      "source": "/(v1|api|mcp)(.*)",
+      "destination": "/api/index"
+    }
+  ]
 }

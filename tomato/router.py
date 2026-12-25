@@ -23,6 +23,8 @@ def order(policy: str, first: Model | None = None, allowed: list[str] = ()) -> l
     ranks = {"cheapest": lambda m: (m.inr(500, 200), health.speed(m.id)),
              "fastest": lambda m: (health.speed(m.id), m.inr(500, 200)),
              "best": lambda m: (-m.quality, m.inr(500, 200))}
+    if first and first.provider == "mock":
+        return [first]  # a load test must never spill over to a real provider
     mine = live_providers()
     usable = [m for m in MODELS.values() if m.provider in mine and (not allowed or m.id in allowed or m is first)]
     ranked = sorted(usable, key=ranks[policy])

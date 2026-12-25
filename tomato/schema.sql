@@ -5,7 +5,7 @@ create table if not exists teams (
   id text primary key, name text not null, policy text not null default 'cheapest',
   rpm int not null default 60, budget_tokens bigint, budget_inr numeric,
   blocked_topics text[] not null default '{}',
-  cache_on boolean not null default true, cache_threshold real not null default 0.90, cache_ttl_s int not null default 3600,
+  cache_on boolean not null default true, cache_threshold real not null default 0.84, cache_ttl_s int not null default 3600,
   is_eval boolean not null default false, created_at timestamptz not null default now());
 
 create table if not exists api_keys (
@@ -119,3 +119,6 @@ create or replace function finish(p_hold text, p_team text, p_in int, p_out int,
   select settle(p_hold, p_team, p_in, p_out, p_inr);
   insert into trace_queue (body) values (p_trace);
 $$;
+
+create table if not exists sessions (hash text primary key, role text not null, expires_at timestamptz not null);
+create table if not exists audit (id bigserial primary key, at timestamptz not null default now(), who text not null, what text not null);

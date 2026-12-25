@@ -32,6 +32,11 @@ async def _load() -> None:
     _seen_at = time.monotonic()
 
 
+async def refresh() -> dict[str, dict]:
+    await _load()
+    return _view
+
+
 async def look() -> dict[str, dict]:
     """The current view. The first call waits for it, later ones refresh it in the background."""
     global _refresh

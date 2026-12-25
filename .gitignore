@@ -1,0 +1,8 @@
+.venv
+.env*
+!.env.example
+.vercel
+__pycache__
+.pytest_cache
+AGENTS.md
+CLAUDE.md

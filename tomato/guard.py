@@ -68,8 +68,26 @@ def redact_all(value, found: dict[str, int]):
     if isinstance(value, list):
         return [redact_all(v, found) for v in value]
     if isinstance(value, dict):
-        return {k: v if k in ("id", "tool_call_id", "extra_content") else redact_all(v, found) for k, v in value.items()}
+        return {k: v if k in ("id", "tool_call_id", "extra_content") else _arguments(v, found) if k == "arguments" and isinstance(v, str) else redact_all(v, found)
+                for k, v in value.items()}
     return value
+
+
+def _arguments(text: str, found: dict[str, int]) -> str:
+    """A tool call carries JSON inside a text. A phone number in there may be a bare number, and the JSON must stay valid without it."""
+    def clean(value):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            swapped = redact_all(str(value), found)
+            return value if swapped == str(value) else swapped
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return {k: clean(v) for k, v in value.items()} if isinstance(value, dict) else redact_all(value, found)
+    try:
+        before = json.loads(text)
+    except ValueError:
+        return redact_all(text, found)
+    after = clean(before)
+    return text if after == before else json.dumps(after, ensure_ascii=False)
 
 
 def named_topic(text: str, topics: list[str]) -> str | None:

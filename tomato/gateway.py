@@ -109,7 +109,7 @@ class Call:
     def trace(self, status: int, error: str | None) -> dict:
         def short(value):
             return redacted(value if len(json.dumps(value, ensure_ascii=False)) < 12000 else json.dumps(value, ensure_ascii=False)[:12000])
-        return {"id": self.id, "at": datetime.now(timezone.utc).isoformat(), "team_id": self.team.get("id", "?"), "kind": self.kind, "session": self.session,
+        return {"id": self.id, "at": datetime.now(timezone.utc).isoformat(), "team_id": self.team.get("id", "?"), "kind": self.kind, "session": redacted(self.session),
                 "route": self.plan.get("route"), "policy": self.plan.get("policy"), "status": status, "error": error,
                 "provider": self.model.provider if self.model else None, "model": self.model.id if self.model else None,
                 "tokens_in": self.usage["prompt_tokens"], "tokens_out": self.usage["total_tokens"] - self.usage["prompt_tokens"], "inr": round(self.cost, 8),
@@ -127,7 +127,7 @@ async def prepare(call: Call) -> AsyncIterator[dict] | dict:
     _check(call.body)
     if call.body.get("prompt"):
         await _fill_prompt(call)
-    call.body = body = {**call.body, "messages": guard.redact_all(call.body["messages"], call.redacted)}
+    call.body = body = {**call.body, **{part: guard.redact_all(call.body[part], call.redacted) for part in ("messages", "tools") if call.body.get(part)}}
 
     size = len(json.dumps(body["messages"], ensure_ascii=False)) // 4 + len(json.dumps(body.get("tools") or "")) // 4
     room = min(body.get("max_tokens") or body.get("max_completion_tokens") or 300, 300)
@@ -169,6 +169,9 @@ def _check(body: dict) -> None:
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) and m.get("role") for m in messages):
         raise Refused(400, "bad_messages", "messages must be a list with at least one message, and every message needs a role.")
+    for name, kinds in (("max_tokens", int), ("max_completion_tokens", int), ("temperature", (int, float)), ("top_p", (int, float)), ("tools", list), ("response_format", dict)):
+        if body.get(name) is not None and (not isinstance(body[name], kinds) or isinstance(body[name], bool) or name.startswith("max") and body[name] < 1):
+            raise Refused(400, "bad_value", f"{name} has a value this gateway cannot use.")
     if (body.get("n") or 1) != 1:
         raise Refused(400, "one_answer_only", "This gateway gives one answer per request. Leave n out or set it to 1.")
     if len(json.dumps(messages)) > 400_000:
@@ -191,10 +194,10 @@ def _admitted(call: Call, ticket: dict) -> None:
 
 async def _fill_prompt(call: Call) -> None:
     asked = call.body["prompt"]
-    if not isinstance(asked, dict) or not asked.get("name"):
+    if not isinstance(asked, dict) or not asked.get("name") or not isinstance(asked.get("variables") or {}, dict) or not str(asked.get("version") or 1).isdigit():
         raise Refused(400, "bad_prompt", 'prompt must look like {"name": "...", "variables": {...}}.')
     try:
-        version, text = await prompts.render(asked["name"], asked.get("variables") or {}, asked.get("version"))
+        version, text = await prompts.render(str(asked["name"]), asked.get("variables") or {}, asked.get("version"))
     except prompts.PromptError as error:
         raise Refused(400, "bad_prompt", str(error)) from error
     call.prompt = f"{asked['name']} v{version}"

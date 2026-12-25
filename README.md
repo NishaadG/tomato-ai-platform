@@ -76,15 +76,15 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 
 The test talks to a mock provider that runs as its own function (`api/mock.py`), so no real model's speed is in these numbers. Time spent waiting for the provider and for the embedding is left out. On real traffic the embedding adds a few hundred milliseconds when a question is not in the cache word for word.
 
-**Cache** (`python tools/tune_cache.py --ask`): 53 pairs of questions, 20 that mean the same and 33 that only look alike.
+**Cache** (`python tools/tune_cache.py --ask`, and again with `--fresh`): pairs of questions that mean the same, and pairs that only look alike, such as "When is the match?" and "Where is the match?".
 
-| | Rewordings found | Wrong answers |
-|---|---|---|
-| Likeness of 0.84 alone | 20 of 20 | 28 of 33 |
-| Likeness of 0.95 alone | 10 of 20 | 3 of 33 |
-| Our checks | 18 or 19 of 20 | 0 of 33 |
+| | Rewordings found | Wrong answers | Fresh pairs: found | Fresh pairs: wrong |
+|---|---|---|---|---|
+| Likeness of 0.84 alone | 26 of 26 | 48 of 57 | 10 of 10 | 17 of 20 |
+| Likeness of 0.95 alone | 16 of 26 | 7 of 57 | 8 of 10 | 4 of 20 |
+| Our checks | 25 of 26 | **0 of 57** | 9 of 10 | **0 of 20** |
 
-We chose the rules while looking at these pairs, so expect real traffic to do a little worse. The small model that settles unclear pairs does not always say the same, which is why one number has a range.
+We chose the rules while looking at the first 83 pairs. The 30 fresh ones were written after the rules were finished and run once, so they are the fairer test. The small model that settles unclear pairs does not always say the same, so a rewording more or less may be found.
 
 **Prompt eval** (12 made-up customer messages, in the app under Prompts and evals):
 
@@ -131,6 +131,6 @@ What the checks caught in the AI's work, all fixed and in the commit history:
 - Under load the circuit breaker counted late failures again and again, until the rest time overflowed.
 - The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95, now it is one read and 17 ms in total.
 - The first tests ran in the live database, because the host ignored a connection setting. The tests now check where they are before they start.
-- The cache's first version trusted likeness. Measuring it showed 28 wrong answers in 33.
+- The cache's first version trusted likeness. Measuring it showed 28 wrong answers in 33. The rules that followed had none, until 24 harder pairs found 16 more: they ignored "when" and "where", the signs in 5-3 and 5+3, and Hindi vowel signs.
 
 AI is also part of the product: models answer requests, settle unclear cache matches and judge blocked topics. They never decide about money, limits or refunds, that is plain code.

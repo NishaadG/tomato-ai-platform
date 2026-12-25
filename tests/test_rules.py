@@ -1,9 +1,10 @@
 """Rules that need no database: redaction, cache decisions, refund rules, eval checks, provider formats."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tomato import agent, cache, evals, guard, providers, router
+from tomato import agent, cache, evals, gateway, guard, providers, router
 from tomato.catalog import MODELS
 
 
@@ -30,6 +31,47 @@ def test_ordinary_numbers_stay(text):
 ])
 def test_when_a_cached_answer_may_be_used(a, b, likeness, said):
     assert cache.verdict(a, b, likeness, 0.84) == said
+
+
+@pytest.mark.parametrize("a, b", [
+    ("When was Gandhi born?", "Where was Gandhi born?"), ("What is 5-3?", "What is 5+3?"), ("What is -5 + 3?", "What is 5 + 3?"), ("What is C?", "What is C++?"),
+    ("Convert $10 to euros", "Convert ₹10 to euros"), ("How do I get from Pune to Delhi?", "How do I get to Pune from Delhi?"), ("What is your name?", "What is my name?"),
+    ("What are good IT jobs?", "What are good jobs?"), ("What is time?", "What is work?"), ("When does the store open?", "When did the store open?"),
+    ("What is (2+3)*4?", "What is 2+(3*4)?"), ("Is 🍅 a fruit?", "Is 🥔 a fruit?"), ("दिल्ली की दूरी कितनी है?", "दिल्ली का दौरा कितना है?"), ("How old is it?", "How big is it?"),
+])
+def test_a_small_difference_that_changes_the_answer_is_never_a_sure_hit(a, b):
+    assert cache.verdict(a, b, 0.99, 0.84) != "yes" and cache.fingerprint(a) != cache.fingerprint(b)
+
+
+@pytest.mark.parametrize("a, b", [
+    ("What is the capital of France?", "what is the capital of france"), ("Well-known dishes?", "well known dishes"), ("When do you open?", "What time do you open?"),
+    ("Don't you deliver?", "do not you deliver"), ("Explain machine learning", "What is machine learning?")])
+def test_plain_punctuation_and_politeness_do_not_matter(a, b):
+    assert cache.verdict(a, b, 0.95, 0.84) == "yes"
+
+
+def test_questions_about_right_now_are_never_cached():
+    for text in ("Who is winning right now?", "What is the weather today?", "aaj ka special kya hai?"):
+        assert cache.question_of({"messages": [{"role": "user", "content": text}]}, {}) is None
+
+
+def test_personal_data_inside_a_tool_call_goes_and_the_json_stays_valid():
+    found, call = {}, {"id": "9876543210", "function": {"name": "f", "arguments": '{"phone": 9876543210, "to": ["a@b.co"], "count": 3}'}}
+    clean = guard.redact_all({"tool_calls": [call]}, found)["tool_calls"][0]
+    assert json.loads(clean["function"]["arguments"]) == {"phone": "[PHONE]", "to": ["[EMAIL]"], "count": 3} and clean["id"] == "9876543210" and found == {"PHONE": 1, "EMAIL": 1}
+    same = {"function": {"arguments": '{"a":  1}'}}
+    assert guard.redact_all(same, {}) == same
+
+
+@pytest.mark.parametrize("extra", [{"max_tokens": "many"}, {"max_tokens": 0}, {"temperature": "hot"}, {"tools": "none"}, {"response_format": "json"}])
+def test_odd_values_get_a_clear_400(extra):
+    with pytest.raises(gateway.Refused) as caught:
+        gateway._check({"messages": [{"role": "user", "content": "hi"}], **extra})
+    assert caught.value.status == 400
+
+
+def test_a_name_in_the_session_does_not_reach_the_log():
+    assert gateway.Call(body={"messages": []}, key="", session="asha@example.com").trace(200, None)["session"] == "[EMAIL]"
 
 
 def test_some_requests_are_never_cached():

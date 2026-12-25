@@ -59,11 +59,11 @@ Three failures in a row **open** it: the model is skipped for 20 seconds. After 
 ### Keeping the cache from giving a wrong answer
 A wrong answer is worse than no cache. "Who won" and "who lost" are 0.95 alike, so likeness cannot decide alone:
 1. Only the same team, and only if everything around the question is the same: system prompt, earlier messages, model choice, format, prompt version.
-2. The numbers must match, a "not" must be in both, and it may not be the same words turned around.
-3. If the words that matter are the same, it is a hit from the team's threshold (0.84) on.
-4. If they differ but the likeness is at least 0.90, a small model is asked whether one answer fits both. No answer within 3 seconds, or any doubt, is a miss.
+2. The numbers must match, a "not" must be in both, both must ask for the same kind of thing ("when" is not "where"), and it may not be the same words turned around.
+3. If the words and signs that matter are the same and nothing small changes the sense ("is" or "was", "my" or "your", "from" or "to"), it is a hit from the team's threshold (0.84) on.
+4. If something differs but the likeness is at least 0.90, a small model is asked whether one answer fits both. No answer within 3 seconds, or any doubt, is a miss.
 
-Questions with personal data or tools are never cached, and neither are answers that were cut off. *Trade-off:* step 4 costs a small extra call, which the platform pays, not the team.
+Questions with personal data, with tools or about right now ("today", "latest") are never cached, and neither are answers that were cut off. *Trade-off:* step 4 costs a small extra call, which the platform pays, not the team.
 
 ### Traces: queue first, store later
 The trace is put in the queue in the same transaction that settles the money, so there is no spend without a trace. A worker moves traces to the store right after the answer. It uses `skip locked`, so several can run, and the trace id is the key, so moving one twice does nothing. If a worker dies, the next request's worker takes the rest. *Trade-off:* after the very last request, a crash could leave a trace waiting until the next request comes.

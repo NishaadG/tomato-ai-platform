@@ -21,7 +21,8 @@ from . import cache, db, guard, health, prompts, providers, router
 from .catalog import Model, live_providers
 from .providers import ProviderError
 
-MAX_TRIES, FIRST_WORD_S, TOTAL_S = 6, 12, 50
+MAX_TRIES, FIRST_WORD_S, TOTAL_S = 6, 8, 50
+WAIT_S = 10  # when every other model has failed, we wait this long for one that rests, rather than give up
 
 
 class Refused(Exception):
@@ -287,8 +288,14 @@ async def run_models(call: Call, body: dict, all_at_once: bool, policy: str | No
     so with all_at_once nothing is passed on before the answer is complete."""
     plan = call.plan or {"policy": "cheapest", "first": None, "allowed": []}
     waiting = router.order(policy or plan["policy"], plan["first"], plan["allowed"])
-    tries, refusal, end = 0, None, time.perf_counter() + TOTAL_S
-    while waiting and tries < MAX_TRIES and time.perf_counter() < end:
+    tries, refusal, end, rested = 0, None, time.perf_counter() + TOTAL_S, None
+    while tries < MAX_TRIES and time.perf_counter() < end:
+        if not waiting:
+            if rested is not None or not (soonest := router.wakes_next(plan["first"], plan["allowed"], call.fail)):
+                break
+            waiting, rested = [soonest[0]], soonest[1] + 0.2 if soonest[1] <= WAIT_S else 0
+            call.waited += rested
+            await asyncio.sleep(rested)
         model = waiting.pop(0)
         if model.provider in call.fail:
             call.attempts.append({"model": model.id, "error": "told to fail by X-Tomato-Chaos", "ms": 0})
@@ -298,7 +305,7 @@ async def run_models(call: Call, body: dict, all_at_once: bool, policy: str | No
             continue
         for again in (False, True):
             tries += 1
-            start, note = time.perf_counter(), {"model": model.id}
+            start, note = time.perf_counter(), {"model": model.id} | ({"waited_ms": round(rested * 1000)} if rested else {})
             call.attempts.append(note)
             events, head = providers.stream(model, body), []
             try:

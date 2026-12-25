@@ -68,6 +68,11 @@ def state(model: str) -> str:
     return "trying" if h["trips"] else "closed"
 
 
+def rests_for(model: str) -> float:
+    """Seconds until an open model may be used again."""
+    return max(0.0, (_view[model]["open_until"] - now()).total_seconds())
+
+
 def used(model: str) -> int:
     h = _view.get(model)
     return h["used"] if h and h["day"] == now().date() else 0

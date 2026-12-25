@@ -2,9 +2,11 @@
 import os
 import secrets
 import traceback
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
 from . import admin, db, gateway, mcp
@@ -126,3 +128,7 @@ async def eval_providers():
 @app.get("/api/health")
 async def alive():
     return {"app": "tomato-pass", "ok": await db.value("select true")}
+
+
+if not os.environ.get("VERCEL"):  # on Vercel the CDN serves the pages
+    app.mount("/", StaticFiles(directory=Path(__file__).parents[1] / "public", html=True))

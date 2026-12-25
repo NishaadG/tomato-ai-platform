@@ -19,9 +19,9 @@ TEAMS = [  # id, name, policy, rpm, rupees a month, blocked topics
     ("load-test", "Load Test", "cheapest", 100000, None, []),
 ]
 ROUTES = [  # team, route, policy, models, A/B test, shadow
-    ("refunds", "refund-agent", "best", ["gemini/gemini-3.5-flash-lite", "mistral/mistral-small-latest", "groq/gpt-oss-120b", "gemini/gemini-3.1-flash-lite"], None, None),
+    ("refunds", "refund-agent", "best", ["gemini/gemini-3.5-flash-lite", "mistral/mistral-small-latest", "groq/gpt-oss-120b", "groq/qwen3.8-27b", "gemini/gemini-3.1-flash-lite"], None, None),
     ("support", "ticket-triage", "cheapest", [], None, {"model": "gemini/gemini-3.5-flash-lite", "percent": 25}),
-    ("menu", "dish-writer", "best", [], {"name": "dish-words", "a": "gemini/gemini-3.5-flash-lite", "b": "gemini/gemini-3.1-flash-lite", "percent_a": 50}, None),
+    ("menu", "dish-writer", "best", ["gemini/gemini-3.5-flash-lite", "gemini/gemini-3.1-flash-lite", "groq/gpt-oss-120b"], {"name": "dish-words", "a": "gemini/gemini-3.5-flash-lite", "b": "gemini/gemini-3.1-flash-lite", "percent_a": 50}, None),
 ]
 TRIAGE_1 = """You sort customer messages for {{app}}, a food delivery app.
 Answer with JSON: {"category": one of "late", "missing", "quality", "payment", "account", "other", "urgent": true or false}"""

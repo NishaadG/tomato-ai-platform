@@ -79,7 +79,7 @@ async def numbers(period: str = "24h", team: str = "") -> dict:
     hours = HOURS.get(period, 24)
     bucket = {1: "2 minutes", 24: "1 hour", 168: "6 hours", 720: "1 day"}[hours]
     # Load tests run against a mock model. They would drown the real numbers, so they only show when their own team is chosen.
-    where, args = "at > now() - make_interval(hours => $1) and ((team_id = $2) or ($2 = '' and provider is distinct from 'mock'))", (hours, team)
+    where, args = "at > now() - make_interval(hours => $1) and (team_id = $2 or ($2 = '' and team_id <> 'load-test'))", (hours, team)
     totals = await db.row(f"""select count(*) as requests, count(*) filter (where status >= 500 or status = 499) as errors, count(*) filter (where status = 429) as limited,
           count(*) filter (where status = 400 and error = 'blocked_topic') as blocked, count(*) filter (where fallback and status = 200) as rescued,
           coalesce(sum(inr), 0)::float as inr, coalesce(sum(tokens_in), 0) as tokens_in, coalesce(sum(tokens_out), 0) as tokens_out,
@@ -98,7 +98,7 @@ async def numbers(period: str = "24h", team: str = "") -> dict:
     # A caller rarely sees a provider's failure, because the next one answers. So failures are counted from the attempts.
     failures = await db.rows(f"""select split_part(a->>'model', '/', 1) as provider, split_part(a->>'error', ':', 1) as kind, count(*) as times
           from traces, jsonb_array_elements(attempts) a where {where} and a ? 'error' group by 1, 2 order by times desc""", *args)
-    saved = await db.value(f"""select coalesce(sum(o.inr), 0)::float from traces x join traces o on o.id = x.attempts->0->>'from' where x.cache = 'hit' and {where.replace("at >", "x.at >").replace("team_id", "x.team_id").replace("provider", "x.provider")}""", *args)
+    saved = await db.value(f"""select coalesce(sum(o.inr), 0)::float from traces x join traces o on o.id = x.attempts->0->>'from' where x.cache = 'hit' and {where.replace("at >", "x.at >").replace("team_id", "x.team_id")}""", *args)
     return {"totals": totals | {"saved_inr": saved}, "series": series, "bucket": bucket, "teams": teams, "models": models, "failures": failures}
 
 
@@ -112,7 +112,7 @@ async def find_traces(team: str = "", session: str = "", show: str = "", before:
     kinds = {"errors": "x.status >= 400", "fallback": "x.fallback", "cached": "x.cache = 'hit'", "redacted": "x.redacted <> '{}'", "agent": "x.kind = 'agent'"}
     return await db.rows(f"""select x.id, x.at, x.team_id, t.name as team, x.kind, x.session, x.route, x.policy, x.status, x.error, x.provider, x.model, x.tokens_in, x.tokens_out,
           x.inr::float, x.ms, x.first_ms, x.overhead_ms, x.cache, x.fallback, x.stream, x.redacted, x.prompt, x.variant from traces x left join teams t on t.id = x.team_id
-          where ($1 = '' or x.team_id = $1) and ($2 = '' or x.session = $2) and ($3 = '' or x.at < (select at from traces where id = $3)) and {kinds.get(show, 'true')}
+          where (x.team_id = $1 or ($1 = '' and x.team_id <> 'load-test')) and ($2 = '' or x.session = $2) and ($3 = '' or x.at < (select at from traces where id = $3)) and {kinds.get(show, 'true')}
           order by x.at desc limit $4""", team, session, before, max(1, min(limit, 200)))
 
 
@@ -369,7 +369,7 @@ async def shadow_report(request: Request):
 @api.get("/experiments")
 async def experiments(request: Request):
     await who(request)
-    return await db.rows("""select team_id, split_part(variant, ':', 1) as test, split_part(variant, ':', 2) as side, mode() within group (order by model) as model, count(*) as requests,
+    return await db.rows("""select team_id, split_part(variant, ':', 1) as test, split_part(variant, ':', 2) as side, mode() within group (order by model) as model, count(*) as requests, count(*) filter (where fallback) as fell_back,
                count(distinct session) as sessions, avg((status <> 200)::int)::float as error_rate, percentile_cont(0.5) within group (order by ms) filter (where status = 200)::int as p50, (avg(inr) * 1000)::float as inr_per_1000,
                count(*) filter (where score = 1) as liked, count(*) filter (where score = -1) as disliked from traces where variant is not null group by 1, 2, 3 order by 1, 2, 3""")
 

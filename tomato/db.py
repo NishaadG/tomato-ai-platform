@@ -11,6 +11,8 @@ _lock: asyncio.Lock | None = None
 
 
 async def _prepare(conn: asyncpg.Connection) -> None:
+    if schema := os.environ.get("DB_SCHEMA"):  # the tests work in a schema of their own
+        await conn.execute(f"set search_path to {schema}, public")
     for kind in ("json", "jsonb"):
         await conn.set_type_codec(kind, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
@@ -25,9 +27,8 @@ async def pool() -> asyncpg.Pool:
         _lock = _lock or asyncio.Lock()
         async with _lock:
             if _pool is None:
-                settings = {"search_path": os.environ["DB_SCHEMA"] + ",public"} if os.environ.get("DB_SCHEMA") else {}
-                url = os.environ["DATABASE_URL_UNPOOLED" if settings else "DATABASE_URL"]
-                _pool = await asyncpg.create_pool(url, min_size=1, max_size=30, init=_prepare, reset=_nothing, server_settings=settings,
+                url = os.environ["DATABASE_URL_UNPOOLED" if os.environ.get("DB_SCHEMA") else "DATABASE_URL"]
+                _pool = await asyncpg.create_pool(url, min_size=1, max_size=30, init=_prepare, reset=_nothing,
                                                   max_inactive_connection_lifetime=60, command_timeout=15)
     return _pool
 

@@ -19,21 +19,31 @@ def plan(asked: str, team_policy: str, routes: dict) -> dict:
 
 
 def order(policy: str, first: Model | None = None, allowed: list[str] = ()) -> list[Model]:
-    """The candidates, best one first by the policy. Models that rest are left out, unless nothing else is left."""
+    """The candidates, best one first by the policy. Models that rest are left out, see wakes_next()."""
     ranks = {"cheapest": lambda m: (m.inr(500, 200), health.speed(m.id)),
              "fastest": lambda m: (health.speed(m.id), m.inr(500, 200)),
              "best": lambda m: (-m.quality, m.inr(500, 200))}
     if first and first.provider == "mock":
         return [first]  # a load test must never spill over to a real provider
-    mine = live_providers()
-    usable = [m for m in MODELS.values() if m.provider in mine and (not allowed or m.id in allowed or m is first)]
-    ranked = sorted(usable, key=ranks[policy])
+    ranked = sorted(_usable(first, allowed), key=ranks[policy])
     if first in ranked:
         ranked.remove(first)
         ranked.insert(0, first)
     awake = [m for m in ranked if health.state(m.id) in ("closed", "trying")]
     reserve = [m for m in ranked if health.state(m.id) == "spent" and health.used(m.id) < m.per_day * 1.5]  # kept back for when others fail
-    return awake + reserve or [m for m in ranked if health.state(m.id) == "open"][:1]
+    return awake + reserve
+
+
+def _usable(first: Model | None, allowed: list[str]) -> list[Model]:
+    mine = live_providers()
+    return [m for m in MODELS.values() if m.provider in mine and (not allowed or m.id in allowed or m is first)]
+
+
+def wakes_next(first: Model | None, allowed: list[str], broken: set[str]) -> tuple[Model, float] | None:
+    """The resting model that is free again soonest, and in how many seconds. For when everything else has failed."""
+    resting = [(health.rests_for(m.id), m) for m in _usable(first, allowed) if m.provider not in broken and health.state(m.id) == "open"]
+    seconds, model = min(resting, key=lambda r: r[0], default=(0, None))
+    return (model, seconds) if model else None
 
 
 def after_failure(rest: list[Model], provider: str) -> list[Model]:

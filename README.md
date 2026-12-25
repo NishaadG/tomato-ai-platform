@@ -1,0 +1,134 @@
+# Tomato AI Platform
+
+One gateway for every AI call of a food company with 40 product teams. Teams use it like OpenAI. It picks a model, keeps each team inside its limits, takes personal data out, reuses answers it can trust, and carries on when a provider goes down.
+
+**Live:** https://tomato-pass.vercel.app
+
+| Test login | Password | Can |
+|---|---|---|
+| `viewer` | `just-looking-26` | see everything, try the gateway and the refund agent |
+| `admin` | `taste-the-tomato-26` | also change teams, keys, routes, prompts and models |
+
+![The overview page](docs/overview.png)
+
+## Try it in one minute
+
+```bash
+URL=https://tomato-pass.vercel.app
+KEY=$(curl -s -X POST $URL/api/eval/team -H 'Content-Type: application/json' -d '{"rpm": 20, "blocked_topics": ["politics"]}' | python -c 'import sys, json; print(json.load(sys.stdin)["api_key"])')
+
+# an answer, with what the gateway did in the headers
+curl -i $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Name three spices."}]}'
+
+# the same with a provider broken on purpose: another one answers
+curl -i $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -H 'X-Tomato-Chaos: fail-provider=groq' \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Name three spices."}]}'
+```
+
+Or open **Try the gateway** in the app and pick a provider to break.
+
+### Addresses
+
+| Address | What it does |
+|---|---|
+| `POST /v1/chat/completions` | OpenAI format, with `stream` and `tools`. `model` is a model, a route, `cheapest`, `fastest`, `best`, or anything else for the team's own policy |
+| `GET /v1/models`, `/v1/usage`, `/v1/traces`, `/v1/traces/{id}` | for a team, with its key |
+| `POST /v1/feedback` | `{"trace": "tr_...", "score": 1}` or `-1`, counted in A/B tests |
+| `POST /mcp` | MCP server over the platform, with a team's key |
+| `POST /api/eval/team`, `GET /api/eval/providers` | for automatic checks, open when `EVAL_API=on` |
+
+Extra headers: `X-Tomato-Chaos: fail-provider=<name>`, `X-Tomato-Cache: off`, `X-Tomato-Session: <id>`. A saved prompt is used with `"prompt": {"name": "ticket-triage", "variables": {"app": "Tomato"}}` in the body.
+Every answer has `X-Tomato-Trace`, `-Provider`, `-Model`, `-Cache`, `-Fallback` and `-Overhead-Ms`.
+
+## What works
+
+Everything below works on the live link. `tools/live_check.py` tests it from the outside.
+
+| | Feature | Status |
+|---|---|---|
+| M1 | Streaming and tool calls over Gemini and Groq, a key per team | works. A third adapter, Mistral, is written and unit tested, but switched off on the live link until its account is active |
+| M2 | Policy per route, fallback on 429, 5xx and timeouts, retries with backoff, circuit breaker | works |
+| M3 | Token and rupee budgets per team, requests per minute per key, clear 429s | works. Usage is the provider's own count |
+| M4 | Semantic cache per team, threshold and time to live per team, hit rate | works |
+| M5 | Phone, email, Aadhaar and PAN out before the provider and the logs, blocked topics, JSON schema with one repair | works |
+| M6 | Versioned prompts with variables, eval sets, versions against models, promote without a deploy | works |
+| M7 | A trace per request, dashboard with p50, p95, error rate and spend by team | works |
+| M8 | Refund agent with tools, only through the gateway | works |
+| G1 | Admin pages | works |
+| G2 | 50 streams at once, under 50 ms added at p95 | works, 15 ms, see below |
+| G3 | Shadow traffic with a report | works |
+| Bonus | MCP server, A/B routing with live numbers, personal data in Hindi and Hinglish | works |
+
+**What it does not do:** it does not find names or street addresses in text, only the four kinds above and numbers said as words. A stream that breaks off halfway cannot be moved to another provider, the caller gets a clear error. Answers that must fit a JSON schema are checked first, so they do not arrive word by word.
+
+## Measured
+
+**Load** (`python tools/load.py https://tomato-pass.vercel.app 50 20`, 25 Dec 2026): 50 streams at once, 696 answers in 21 seconds, none failed.
+
+| Added by the gateway, before the first word | p50 | p95 | p99 |
+|---|---|---|---|
+| Total | 9.6 ms | **15.2 ms** | 34.1 ms |
+| of that: key, limits and budget | 3.0 ms | 5.5 ms | 8.3 ms |
+| of that: cache search | 6.5 ms | 10.3 ms | 29.6 ms |
+
+The test talks to a mock provider that runs as its own function (`api/mock.py`), so no real model's speed is in these numbers. Time spent waiting for the provider and for the embedding is left out. On real traffic the embedding adds a few hundred milliseconds when a question is not in the cache word for word.
+
+**Cache** (`python tools/tune_cache.py --ask`): 53 pairs of questions, 20 that mean the same and 33 that only look alike.
+
+| | Rewordings found | Wrong answers |
+|---|---|---|
+| Likeness of 0.84 alone | 20 of 20 | 28 of 33 |
+| Likeness of 0.95 alone | 10 of 20 | 3 of 33 |
+| Our checks | 18 or 19 of 20 | 0 of 33 |
+
+We chose the rules while looking at these pairs, so expect real traffic to do a little worse. The small model that settles unclear pairs does not always say the same, which is why one number has a range.
+
+**Prompt eval** (12 made-up customer messages, in the app under Prompts and evals):
+
+| Prompt | gemini-3.5-flash-lite | gemini-3.1-flash-lite |
+|---|---|---|
+| `ticket-triage` v1 | 10 of 12 | 8 of 12 |
+| `ticket-triage` v2 | 12 of 12 | 12 of 12 |
+
+Version 2 was written after seeing where version 1 went wrong, on the same 12 messages.
+
+**About the dashboard:** the teams, customers and orders are made up. The requests are not: each one went through this gateway to a real model, most of them sent by `tools/traffic.py`. Spend is what they would cost at list price, we use free plans. Free plans also mean about 15 calls a minute for a Gemini model and 10 for a Groq model.
+
+## Run it yourself
+
+You need Python 3.12 or newer and a Postgres with pgvector (Neon's free plan works).
+
+```bash
+pip install -r requirements-dev.txt
+cp .env.example .env.local          # fill in two provider keys and the database
+set -a; . ./.env.local; set +a
+python tools/seed.py                # makes the tables and demo data, prints each team's key once
+export AGENT_KEY=<the REFUNDS_KEY it printed>
+python -m uvicorn tomato.app:app --port 8000
+```
+
+Then open http://127.0.0.1:8000. On Vercel (`vercel deploy`) the pages in `public/` are served by the CDN instead.
+
+```bash
+python -m pytest                                    # the gateway tests need the database, in a schema of their own
+python tools/live_check.py http://127.0.0.1:8000    # the same checks we run against the live link
+```
+
+## Where things are
+
+`tomato/gateway.py` is the hot path, read it first. `router.py` and `health.py` choose models and hold the breaker, `providers.py` hides the differences between providers, `guard.py` and `cache.py` do what they say, `schema.sql` has the tables and the one function that checks key, limits and budget. The control plane is `admin.py`, `prompts.py`, `evals.py`, `agent.py` and `mcp.py`. How it fits together is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## AI usage log
+
+This project was built with an AI coding assistant, Claude Code, in one day. It wrote the design, the code, the tests and these documents. I chose the challenge, set the rules (free plans only, real numbers only, no invented features), created the provider accounts and keys, and decided what to build and publish.
+
+What the checks caught in the AI's work, all fixed and in the commit history:
+
+- Saved prompts were logged but never sent to the model. The request succeeded, only reading the answer showed it.
+- Under load the circuit breaker counted late failures again and again, until the rest time overflowed.
+- The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95, now it is one read and 15 ms in total.
+- The first tests ran in the live database, because the host ignored a connection setting. The tests now check where they are before they start.
+- The cache's first version trusted likeness. Measuring it showed 28 wrong answers in 33.
+
+AI is also part of the product: models answer requests, settle unclear cache matches and judge blocked topics. They never decide about money, limits or refunds, that is plain code.

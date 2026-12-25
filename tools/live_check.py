@@ -243,9 +243,9 @@ async def mcp_server(http):
         r = await http.post(BASE + "/mcp", headers=t.auth, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
         return r.json()["result"]
     hello, tools = await call("initialize", {"protocolVersion": "2025-06-18"}), await call("tools/list")
-    asked = await call("tools/call", {"name": "ask", "arguments": {"question": "Reply with one word: mint"}})
+    asked = await call("tools/call", {"name": "ask", "arguments": {"question": "What is 3 plus 4? Reply with the number only."}})
     usage = json.loads((await call("tools/call", {"name": "usage"}))["content"][0]["text"])
-    assert hello["protocolVersion"] == "2025-06-18" and "mint" in asked["content"][0]["text"].lower() and usage["total_tokens"] > 0, (asked, usage)
+    assert hello["protocolVersion"] == "2025-06-18" and "7" in asked["content"][0]["text"] and usage["total_tokens"] > 0, (asked, usage)
     return ", ".join(x["name"] for x in tools["tools"])
 
 

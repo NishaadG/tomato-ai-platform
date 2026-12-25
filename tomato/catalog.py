@@ -40,6 +40,7 @@ MODELS = {m.id: m for m in [
     Model("mistral", "mistral-small-latest", 0.15, 0.60, 4, 800, 5000),
     Model("groq", "openai/gpt-oss-20b", 0.17, 0.36, 3, 600, 60),
     Model("groq", "openai/gpt-oss-120b", 0.33, 0.71, 4, 600, 60),
+    Model("groq", "qwen/qwen3.8-27b", 0.80, 4.00, 4, 700, 60),
     Model("mock", "mock-tomato", 0, 0, 0, 300, 10**9),
 ]}
 

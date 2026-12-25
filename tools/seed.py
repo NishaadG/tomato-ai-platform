@@ -86,7 +86,7 @@ async def main() -> None:
         for message, category, urgent in CASES:
             await db.run("insert into eval_cases (set_name, variables, checks) values ('support-messages', $1, $2)", {"app": "Tomato", "message": message}, {"json": {"category": category, "urgent": urgent}})
     if not await db.value("select 1 from eval_sets where name = 'support-messages-fresh'"):
-        await db.run("insert into eval_sets values ('support-messages-fresh', 'ticket-triage', '12 more, written after version 2 was finished')")
+        await db.run("insert into eval_sets values ('support-messages-fresh', 'ticket-triage', '12 fresh ones, written after version 2')")
         for message, category, urgent in FRESH_CASES:
             await db.run("insert into eval_cases (set_name, variables, checks) values ('support-messages-fresh', $1, $2)", {"app": "Tomato", "message": message}, {"json": {"category": category, "urgent": urgent}})
     await agent.lay_out_orders()

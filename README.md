@@ -76,6 +76,8 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 
 The test talks to a mock provider that runs as its own function (`api/mock.py`), so no real model's speed is in these numbers. Time spent waiting for the provider and for the embedding is left out. On real traffic the embedding adds a few hundred milliseconds when a question is not in the cache word for word.
 
+The dashboard shows more for the real requests, about 40 ms at p95. There are only a few hundred of them, and nearly all the slow ones came in bursts, often after a quiet time, when the app probably has to open new database connections first. The load test warms up before it measures.
+
 **Cache** (`python tools/tune_cache.py --ask`, and again with `--fresh`): pairs of questions that mean the same, and pairs that only look alike, such as "When is the match?" and "Where is the match?".
 
 | | Rewordings found | Wrong answers | Fresh pairs: found | Fresh pairs: wrong |

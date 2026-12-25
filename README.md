@@ -56,7 +56,7 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 | M7 | A trace per request, dashboard with p50, p95, error rate and spend by team | works |
 | M8 | Refund agent with tools, only through the gateway | works |
 | G1 | Admin pages | works |
-| G2 | 50 streams at once, under 50 ms added at p95 | works, 17 ms, see below |
+| G2 | 50 streams at once, under 50 ms added at p95 | works, 21 ms, see below |
 | G3 | Shadow traffic with a report | works |
 | Bonus | MCP server, A/B routing with live numbers, personal data in Hindi and Hinglish | works |
 
@@ -66,13 +66,13 @@ Everything below works on the live link. `tools/live_check.py` tests it from the
 
 ## Measured
 
-**Load** (`python tools/load.py https://tomato-pass.vercel.app 50 20`, 25 Dec 2026): 50 streams at once, 700 answers in 21 seconds, none failed.
+**Load** (`python tools/load.py https://tomato-pass.vercel.app 50 20`, 25 Dec 2026): 50 streams at once, 645 answers in 21 seconds, none failed. We ran it twice on the final version, this is the slower run.
 
 | Added by the gateway, before the first word | p50 | p95 | p99 |
 |---|---|---|---|
-| Total | 8.8 ms | **17.2 ms** | 24.7 ms |
-| of that: key, limits and budget | 2.7 ms | 5.7 ms | 9.0 ms |
-| of that: cache search | 5.9 ms | 11.8 ms | 19.8 ms |
+| Total | 12.0 ms | **20.6 ms** | 28.1 ms |
+| of that: key, limits and budget | 2.7 ms | 6.5 ms | 10.7 ms |
+| of that: cache search | 8.5 ms | 15.7 ms | 21.0 ms |
 
 The test talks to a mock provider that runs as its own function (`api/mock.py`), so no real model's speed is in these numbers. Time spent waiting for the provider and for the embedding is left out. On real traffic the embedding adds a few hundred milliseconds when a question is not in the cache word for word.
 
@@ -129,7 +129,7 @@ What the checks caught in the AI's work, all fixed and in the commit history:
 
 - Saved prompts were logged but never sent to the model. The request succeeded, only reading the answer showed it.
 - Under load the circuit breaker counted late failures again and again, until the rest time overflowed.
-- The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95, now it is one read and 17 ms in total.
+- The similarity search read the question's vector once per stored row. It added 1.1 seconds at p95. One read instead brought the total down to 17 ms, and stricter cache rules later made it 21.
 - The first tests ran in the live database, because the host ignored a connection setting. The tests now check where they are before they start.
 - The cache's first version trusted likeness. Measuring it showed 28 wrong answers in 33. The rules that followed had none, until 24 harder pairs found 16 more: they ignored "when" and "where", the signs in 5-3 and 5+3, and Hindi vowel signs.
 

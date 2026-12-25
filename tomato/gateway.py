@@ -112,11 +112,10 @@ def redacted(value):
 
 async def prepare(call: Call) -> AsyncIterator[dict] | dict:
     """Steps 1 to 6. Returns a whole answer (a dict), or a stream of pieces whose first one is already here."""
-    body = call.body
-    _check(body)
-    if body.get("prompt"):
+    _check(call.body)
+    if call.body.get("prompt"):
         await _fill_prompt(call)
-    call.body = body = {**body, "messages": guard.redact_all(body["messages"], call.redacted)}
+    call.body = body = {**call.body, "messages": guard.redact_all(call.body["messages"], call.redacted)}
 
     size = len(json.dumps(body["messages"], ensure_ascii=False)) // 4 + len(json.dumps(body.get("tools") or "")) // 4
     room = min(body.get("max_tokens") or body.get("max_completion_tokens") or 300, 300)

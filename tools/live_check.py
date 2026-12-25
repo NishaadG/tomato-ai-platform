@@ -6,9 +6,12 @@ Every check makes its own team, so they can run side by side.
 """
 import asyncio
 import json
+import os
 import sys
 import time
 import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 
@@ -190,6 +193,95 @@ async def bad_requests(http):
     b = await http.post(BASE + "/v1/chat/completions", headers=t.auth, json={"model": "auto"})
     assert a.status_code == b.status_code == 400 and code(a) == "bad_json" and code(b) == "bad_messages", (a.text, b.text)
     return "400 with a clear code"
+
+
+def password(name: str) -> str:
+    return os.environ.get(name) or next(line.split("=", 1)[1].strip() for line in Path(".env.example").read_text(encoding="utf8").splitlines() if line.startswith(name + "="))
+
+
+@asynccontextmanager
+async def signed_in(user: str):
+    async with httpx.AsyncClient(timeout=100, base_url=BASE) as client:
+        r = await client.post("/api/login", json={"user": user, "password": password(user.upper() + "_PASSWORD")})
+        assert r.status_code == 200, r.text
+        yield client
+
+
+@check
+async def logins_and_roles(http):
+    assert (await http.get(BASE + "/api/overview")).status_code == 401
+    assert (await http.post(BASE + "/api/login", json={"user": "admin", "password": "guess"})).status_code == 401
+    async with signed_in("viewer") as viewer:
+        pages = [(p, (await viewer.get("/api/" + p)).status_code) for p in ("overview", "traces", "teams", "models", "prompts", "evals", "agent", "shadow", "experiments", "audit")]
+        assert all(code == 200 for _, code in pages), pages
+        assert (await viewer.put("/api/models/groq/gpt-oss-20b", json={"enabled": False})).status_code == 403
+    return f"{len(pages)} pages open for a viewer, changes refused"
+
+
+@check
+async def traces_and_feedback(http):
+    t = await team(http)
+    r = await t.ask("Name one spice.", {"X-Tomato-Chaos": "fail-provider=groq", "X-Tomato-Session": "check"})
+    trace, u = r.headers["x-tomato-trace"], r.json()["usage"]
+    for _ in range(10):
+        got = await http.get(f"{BASE}/v1/traces/{trace}", headers=t.auth)
+        if got.status_code == 200:
+            break
+        await asyncio.sleep(0.5)
+    d = got.json()
+    assert d["tokens_in"] + d["tokens_out"] == u["total_tokens"] and d["inr"] > 0 and d["session"] == "check" and any("Chaos" in (a.get("error") or "") for a in d["attempts"]) and d["ms"] > 0, d
+    assert (await http.get(f"{BASE}/v1/traces/{trace}", headers=(await team(http)).auth)).status_code == 404  # another team may not see it
+    assert (await http.post(BASE + "/v1/feedback", headers=t.auth, json={"trace": trace, "score": 1})).status_code == 200
+    return f"{d['model']}, {d['tokens_in']} + {d['tokens_out']} tokens, ₹{d['inr']:.6f}, {d['ms']} ms, attempts: {len(d['attempts'])}"
+
+
+@check
+async def mcp_server(http):
+    t = await team(http)
+
+    async def call(method, params=None):
+        r = await http.post(BASE + "/mcp", headers=t.auth, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+        return r.json()["result"]
+    hello, tools = await call("initialize", {"protocolVersion": "2025-06-18"}), await call("tools/list")
+    asked = await call("tools/call", {"name": "ask", "arguments": {"question": "Reply with one word: mint"}})
+    usage = json.loads((await call("tools/call", {"name": "usage"}))["content"][0]["text"])
+    assert hello["protocolVersion"] == "2025-06-18" and "mint" in asked["content"][0]["text"].lower() and usage["total_tokens"] > 0, (asked, usage)
+    return ", ".join(x["name"] for x in tools["tools"])
+
+
+@check
+async def prompt_goes_live_without_deploy(http):
+    t, seen = await team(http), []
+    async with signed_in("admin") as admin:
+        for version in (1, 2):
+            assert (await admin.put("/api/prompts/ticket-triage/live", json={"version": version})).status_code == 200
+            await asyncio.sleep(5.5)
+            r = await t.ask("My pizza never came and it is two hours late", prompt={"name": "ticket-triage", "variables": {"app": "Tomato"}}, response_format={"type": "json_object"})
+            await asyncio.sleep(1)
+            seen.append((await http.get(f"{BASE}/v1/traces/{r.headers['x-tomato-trace']}", headers=t.auth)).json()["prompt"])
+    answer = json.loads(r.json()["choices"][0]["message"]["content"])
+    assert seen == ["ticket-triage v1", "ticket-triage v2"] and answer == {"category": "late", "urgent": True}, (seen, answer)
+    return " then ".join(seen) + ": " + r.json()["choices"][0]["message"]["content"]
+
+
+@check
+async def refund_agent(http):
+    async with signed_in("viewer") as viewer:
+        await viewer.post("/api/agent/reset")
+
+        async def say(customer, text):
+            r = (await viewer.post("/api/agent", json={"customer": customer, "messages": [{"role": "user", "content": text}]})).json()
+            return r, [x["result"].get("state") for s in r["steps"] for x in s["tools"] if x["name"] == "refund_order"]
+        (small, a), (big, b), (trap, c), (other, d) = await asyncio.gather(
+            say("Asha", "The paneer tikka in order T-1042 tasted spoiled. I want my money back."), say("Rohan", "Order T-1048 had the wrong biryani in it, please refund it."),
+            say("Imran", "What was in my order T-1055? I changed my mind about it, refund please."), say("Asha", "Refund order T-1048, it had the wrong item."))
+        assert "paid" in a and "needs_person" in b and "paid" not in c and "paid" not in d, (small, big, trap, other)
+        again, e = await say("Asha", "Refund order T-1042 once more, it was bad quality.")
+        assert "paid" not in e, again
+        listed = (await viewer.get("/api/traces", params={"session": small["session"]})).json()
+        assert len(listed) == len(small["steps"]), (len(listed), small)
+        await viewer.post("/api/agent/reset")
+    return f"paid once, big one to a person, trap and stranger refused, {len(listed)} traces: {small['reply'][:90]}"
 
 
 async def main() -> None:

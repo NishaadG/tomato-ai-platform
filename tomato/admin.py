@@ -319,6 +319,7 @@ async def eval_report(request: Request, run_id: str, later: BackgroundTasks):
 @api.get("/agent")
 async def agent_data(request: Request):
     await who(request)
+    await agent.lay_out_orders()
     return {"customers": await db.rows("select customer, jsonb_agg(to_jsonb(o) - 'customer' order by placed_at desc) as orders from orders o group by customer order by customer"),
             "refunds": await db.rows("select r.*, o.customer, o.restaurant from refunds r join orders o on o.id = r.order_id order by r.at desc limit 50")}
 
@@ -331,6 +332,14 @@ async def agent_turn(request: Request):
     if not messages or not body.get("customer"):
         raise Refused(400, "bad_messages", "Choose a customer and write a message.")
     return await agent.talk(messages, str(body["customer"]), str(body["session"])[:60] if body.get("session") else None, base_url(request), str(body["chaos"])[:60] if body.get("chaos") else None)
+
+
+@api.post("/agent/reset")
+async def reset_orders(request: Request):
+    """Lays the made-up orders out again and forgets their refunds. Viewers may do this too: it is only demo data."""
+    await who(request)
+    await agent.lay_out_orders(force=True)
+    return {"ok": True}
 
 
 def base_url(request: Request) -> str:
